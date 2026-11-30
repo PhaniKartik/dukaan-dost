@@ -1,0 +1,15 @@
+services:
+  app:
+    build: .
+    image: dukaan-dost:latest
+    ports:
+      - "${PORT:-3000}:3000"
+    env_file:
+      - path: .env
+        required: false # the app starts without any keys
+    volumes:
+      - dukaan-data:/data
+    restart: unless-stopped
+
+volumes:
+  dukaan-data:

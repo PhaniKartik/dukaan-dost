@@ -1,0 +1,260 @@
+// Turns a parsed command into a reply: an answer, a follow-up question,
+// a confirmation card, or an error. Writes happen only in applyAction(),
+// after the shopkeeper confirms, so unclear speech never changes stock.
+import { parseCommand, parseName } from './parser.js';
+import { t, unitLabel, localName } from './i18n.js';
+import { save } from './store.js';
+
+const uid = (p) => `${p}${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+const fmt = (n) => (Number.isInteger(n) ? String(n) : String(Math.round(n * 100) / 100));
+const money = (n) => Math.round(n).toLocaleString('en-IN');
+
+export const isLow = (p) => p.qty <= p.threshold;
+export const suggestQty = (p) => Math.max(p.threshold * 2 - p.qty, p.threshold);
+
+function mergeContext(parse, ctx, db) {
+  if (!ctx) return parse;
+  const fresh = parse.intent !== 'unknown' && !parse.implicit && (parse.productId || parse.customerId) && ctx.ask !== 'intent';
+  if (fresh) return parse; // the user started a brand-new command
+  const merged = { ...parse };
+  for (const k of ['productId', 'productName', 'quantity', 'unit', 'customerId', 'customerName', 'amount']) {
+    if (merged[k] === null || merged[k] === undefined) merged[k] = ctx[k] ?? null;
+  }
+  // A bare number answers whichever amount/quantity was asked for.
+  if (ctx.ask === 'amount' && parse.amount == null && parse.quantity != null) merged.amount = parse.quantity;
+  if (ctx.ask === 'quantity' && parse.quantity == null && parse.amount != null) merged.quantity = parse.amount;
+  const keepCtxIntent = parse.intent === 'unknown' || parse.implicit
+    || (ctx.ask === 'customer' && parse.intent === 'credit_check');
+  if (keepCtxIntent && ctx.intent) merged.intent = ctx.intent;
+  if (ctx.ask === 'customer' && !parse.customerId) {
+    // We asked for a name, so read the answer as one ("Kamala", "Ravi Kumar"),
+    // even if it happens to look like a keyword or a product.
+    const who = parseName(parse.text, db);
+    merged.customerId = who?.customerId ?? null;
+    merged.customerName = who?.customerName ?? null;
+    merged.productId = null;
+    merged.productName = null;
+    if (ctx.intent) merged.intent = ctx.intent;
+  }
+  return merged;
+}
+
+const ask = (message, context, choices) => ({ kind: 'ask', message, context, choices });
+const err = (message) => ({ kind: 'error', message });
+
+export async function handleCommand(input, db, { aiParse } = {}) {
+  const lang = input.lang || 'en';
+  let parse;
+  if (input.structured) {
+    parse = { quantity: null, unit: null, productId: null, productName: null, customerId: null, customerName: null, amount: null, ...input.structured, source: 'manual', confidence: 1 };
+  } else {
+    const candidates = [input.text, ...(input.alternatives || [])].filter((s) => s && s.trim());
+    parse = null;
+    for (const c of candidates) {
+      const p = mergeContext(parseCommand(c, db), input.context, db);
+      if (!parse) parse = p;
+      if (p.intent !== 'unknown') { parse = p; break; }
+    }
+    if (!parse) return err(t(lang, 'not_understood'));
+    const weak = parse.intent === 'unknown' || parse.confidence < 0.6
+      || (['add_stock', 'sell_stock', 'set_stock', 'restock', 'check_stock'].includes(parse.intent) && !parse.productId && !parse.productName);
+    if (weak && aiParse) {
+      try {
+        const ai = await aiParse(input.text, db, lang);
+        if (ai && ai.intent !== 'unknown') parse = mergeContext({ ...ai, text: input.text }, input.context, db);
+      } catch (e) {
+        console.warn('[ai] falling back to rules:', e.message);
+      }
+    }
+  }
+  const res = resolve(parse, db, lang);
+  res.parse = parse;
+  return res;
+}
+
+export function resolve(parse, db, lang) {
+  const product = db.products.find((p) => p.id === parse.productId) || null;
+  const customer = db.customers.find((c) => c.id === parse.customerId) || null;
+  const pName = product ? localName(product, lang) : parse.productName;
+  const unit = product ? product.unit : (parse.unit || 'piece');
+  const uLabel = unitLabel(unit, lang);
+  const qty = parse.quantity;
+  const base = { intent: parse.intent, productId: product?.id || null, productName: parse.productName, quantity: qty, unit: parse.unit, customerId: customer?.id || null, customerName: parse.customerName, amount: parse.amount };
+
+  switch (parse.intent) {
+    case 'check_stock': {
+      if (!product) return ask(t(lang, 'ask_product'), { ...base, ask: 'product' });
+      return { kind: 'info', message: t(lang, 'stock_info', { product: pName, qty: fmt(product.qty), unit: uLabel }) + (isLow(product) ? t(lang, 'low_warn', { product: pName }) : ''), highlight: product.id };
+    }
+    case 'low_stock': {
+      const low = db.products.filter(isLow);
+      if (!low.length) return { kind: 'info', message: t(lang, 'low_none') };
+      const list = low.map((p) => `${localName(p, lang)} ${fmt(p.qty)} ${unitLabel(p.unit, lang)}`).join(', ');
+      return { kind: 'info', message: t(lang, 'low_list', { list }), view: 'low' };
+    }
+    case 'add_stock': case 'sell_stock': case 'set_stock': case 'restock': {
+      if (!product && !(parse.productName && parse.intent === 'add_stock')) {
+        return ask(t(lang, 'ask_product'), { ...base, ask: 'product' });
+      }
+      let q = qty;
+      if (q == null && parse.intent === 'restock' && product) q = suggestQty(product);
+      if (q == null) return ask(t(lang, 'ask_qty', { product: pName }), { ...base, ask: 'quantity' });
+      if (!(q > 0) && parse.intent !== 'set_stock') return err(t(lang, 'bad_qty'));
+      if (q < 0) return err(t(lang, 'bad_qty'));
+      const vars = { product: pName, qty: fmt(q), unit: uLabel };
+      const warning = product && parse.unit && parse.unit !== product.unit ? t(lang, 'unit_note', { product: pName, unit: uLabel }) : null;
+      const risky = Boolean(warning) || q >= 200 || parse.source === 'ai' || parse.confidence < 0.7;
+      if (!product) {
+        return { kind: 'confirm', message: t(lang, 'confirm_new_product', vars), risky: true, action: { type: 'product_create', name: parse.productName, unit, qty: q, text: parse.text } };
+      }
+      if (parse.intent === 'sell_stock' && q > product.qty) {
+        return err(t(lang, 'not_enough', { ...vars, qty: fmt(product.qty), req: fmt(q) }));
+      }
+      const map = {
+        add_stock: ['stock_add', 'confirm_add'], sell_stock: ['stock_sell', 'confirm_sell'],
+        set_stock: ['stock_set', 'confirm_set'], restock: ['restock', 'confirm_restock'],
+      };
+      const [type, key] = map[parse.intent];
+      return {
+        kind: 'confirm', message: t(lang, key, { ...vars, before: `${fmt(product.qty)} ${uLabel}` }), warning,
+        risky: risky || type === 'stock_set', highlight: product.id,
+        action: { type, productId: product.id, qty: q, text: parse.text, source: parse.source },
+      };
+    }
+    case 'credit_give': case 'credit_payment': {
+      const name = customer ? customer.name : parse.customerName;
+      if (!name) return ask(t(lang, 'ask_customer'), { ...base, ask: 'customer' });
+      if (parse.intent === 'credit_payment' && !customer) return err(t(lang, 'no_customer', { customer: name }));
+      const amount = parse.amount ?? parse.quantity;
+      if (amount == null) return ask(t(lang, 'ask_amount'), { ...base, ask: 'amount' });
+      if (!(amount > 0)) return err(t(lang, 'bad_qty'));
+      if (parse.intent === 'credit_payment' && amount > customer.balance) {
+        return err(t(lang, 'overpay', { customer: name, balance: money(customer.balance) }));
+      }
+      const give = parse.intent === 'credit_give';
+      let message = t(lang, give ? 'confirm_credit_give' : 'confirm_credit_pay', { customer: name, amount: money(amount) });
+      if (!customer) message += t(lang, 'new_customer', { customer: name });
+      return {
+        kind: 'confirm', message, risky: !customer || amount >= 5000 || parse.source === 'ai' || parse.confidence < 0.7,
+        highlight: customer?.id, view: 'khata',
+        action: { type: give ? 'credit_give' : 'credit_pay', customerId: customer?.id || null, customerName: customer ? null : name, amount, text: parse.text, source: parse.source },
+      };
+    }
+    case 'credit_check': {
+      if (customer) return { kind: 'info', message: t(lang, 'due_info', { customer: customer.name, balance: money(customer.balance) }), highlight: customer.id, view: 'khata' };
+      if (parse.customerName) return { kind: 'info', message: t(lang, 'no_customer', { customer: parse.customerName }), view: 'khata' };
+      const owing = db.customers.filter((c) => c.balance > 0).sort((a, b) => b.balance - a.balance);
+      if (!owing.length) return { kind: 'info', message: t(lang, 'no_dues'), view: 'khata' };
+      const total = owing.reduce((s, c) => s + c.balance, 0);
+      return { kind: 'info', message: t(lang, 'due_total', { total: money(total), count: owing.length, top: `${owing[0].name} ₹${money(owing[0].balance)}` }), view: 'khata' };
+    }
+    default: {
+      if (product && qty != null) {
+        return ask(t(lang, 'ask_intent', { qty: fmt(qty), product: pName }), { ...base, ask: 'intent' }, [
+          { intent: 'add_stock', label: { en: 'Came in', hi: 'आए', te: 'వచ్చాయి', ta: 'வந்தது', kn: 'ಬಂತು' } },
+          { intent: 'sell_stock', label: { en: 'Sold', hi: 'बिके', te: 'అమ్మాను', ta: 'விற்றேன்', kn: 'ಮಾರಿದೆ' } },
+        ]);
+      }
+      return err(t(lang, 'not_understood'));
+    }
+  }
+}
+
+function slug(name, db) {
+  const b = String(name).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '') || 'item';
+  let id = b; let i = 2;
+  while (db.products.some((p) => p.id === id) || db.customers.some((c) => c.id === id)) id = `${b}-${i++}`;
+  return id;
+}
+
+export function applyAction(action, lang, db) {
+  const tx = { id: uid('t'), ts: Date.now(), type: action.type, text: action.text || '', source: action.source || 'voice' };
+  let message;
+  const product = db.products.find((p) => p.id === action.productId);
+  const q = Number(action.qty);
+
+  switch (action.type) {
+    case 'stock_add': case 'stock_sell': case 'stock_set': {
+      if (!product) throw new Error('Unknown product');
+      const before = product.qty;
+      let after = action.type === 'stock_add' ? before + q : action.type === 'stock_sell' ? before - q : q;
+      if (action.type === 'stock_sell' && after < 0) {
+        return { ok: false, message: t(lang, 'not_enough', { product: localName(product, lang), qty: fmt(before), unit: unitLabel(product.unit, lang), req: fmt(q) }) };
+      }
+      after = Math.round(after * 1000) / 1000;
+      product.qty = after;
+      Object.assign(tx, { productId: product.id, qty: q, before, after });
+      message = t(lang, 'done_stock', { product: localName(product, lang), after: fmt(after), unit: unitLabel(product.unit, lang) });
+      if (action.type === 'stock_sell' && isLow(product)) message += t(lang, 'low_warn', { product: localName(product, lang) });
+      break;
+    }
+    case 'product_create': {
+      const id = slug(action.name, db);
+      const p = { id, name: action.name, names: {}, aliases: [String(action.name).toLowerCase()], unit: action.unit || 'piece', qty: q, threshold: Math.max(5, Math.round(q * 0.25)) };
+      db.products.push(p);
+      Object.assign(tx, { productId: id, qty: q, before: 0, after: q });
+      message = t(lang, 'done_stock', { product: p.name, after: fmt(q), unit: unitLabel(p.unit, lang) });
+      break;
+    }
+    case 'restock': {
+      if (!product) throw new Error('Unknown product');
+      const order = { id: uid('o'), productId: product.id, qty: q, ts: Date.now() };
+      db.orders.push(order);
+      Object.assign(tx, { productId: product.id, qty: q, orderId: order.id });
+      message = t(lang, 'done_restock', { product: localName(product, lang) });
+      break;
+    }
+    case 'credit_give': case 'credit_pay': {
+      let c = db.customers.find((x) => x.id === action.customerId);
+      if (!c) {
+        if (!action.customerName) throw new Error('Unknown customer');
+        const full = String(action.customerName).trim();
+        const first = full.split(/\s+/)[0].toLowerCase();
+        const aliases = [full.toLowerCase()];
+        // "Ravi Kumar" can later be called just "Ravi", unless another customer is already "Ravi".
+        if (first !== aliases[0] && first.length >= 3 && !db.customers.some((x) => [x.name, ...(x.aliases || [])].some((a) => String(a).toLowerCase() === first))) aliases.push(first);
+        c = { id: slug(full, db), name: full, balance: 0, aliases };
+        db.customers.push(c);
+        tx.createdCustomer = true;
+      }
+      const amt = Number(action.amount);
+      const before = c.balance;
+      const after = action.type === 'credit_give' ? before + amt : Math.max(0, before - amt);
+      c.balance = after;
+      Object.assign(tx, { customerId: c.id, amount: amt, before, after });
+      message = t(lang, 'done_credit', { customer: c.name, balance: money(after) });
+      break;
+    }
+    default:
+      throw new Error(`Unknown action ${action.type}`);
+  }
+  db.transactions.push(tx);
+  save(db);
+  return { ok: true, message, tx };
+}
+
+export function describeTx(tx, db, lang) {
+  const p = db.products.find((x) => x.id === tx.productId);
+  const c = db.customers.find((x) => x.id === tx.customerId);
+  const sign = { stock_add: '+', stock_sell: '−', stock_set: '=', product_create: '+', restock: '🛒 ', credit_give: '+₹', credit_pay: '−₹' }[tx.type] || '';
+  if (c) return `${c.name} ${sign}${money(tx.amount)}`;
+  return `${p ? localName(p, lang) : tx.productId} ${sign}${fmt(tx.qty)} ${p ? unitLabel(p.unit, lang) : ''}`.trim();
+}
+
+export function undoLast(lang, db) {
+  const tx = db.transactions[db.transactions.length - 1];
+  if (!tx) return { ok: false, message: t(lang, 'nothing_undo') };
+  const what = describeTx(tx, db, lang);
+  const p = db.products.find((x) => x.id === tx.productId);
+  const c = db.customers.find((x) => x.id === tx.customerId);
+  if (tx.type === 'product_create') db.products = db.products.filter((x) => x.id !== tx.productId);
+  else if (tx.type === 'restock') db.orders = db.orders.filter((o) => o.id !== tx.orderId);
+  else if (p && tx.before !== undefined) p.qty = tx.before;
+  if (c) {
+    if (tx.createdCustomer) db.customers = db.customers.filter((x) => x.id !== c.id);
+    else c.balance = tx.before;
+  }
+  db.transactions.pop();
+  save(db);
+  return { ok: true, message: t(lang, 'undone', { what }) };
+}

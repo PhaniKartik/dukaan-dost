@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#1f6f4a" />
+  <title>Dukaan Dost — Voice Inventory & Khata</title>
+  <link rel="icon" href="icon.svg" type="image/svg+xml" />
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <img src="icon.svg" alt="" width="36" height="36" />
+      <div>
+        <h1 data-i18n="title">Dukaan Dost</h1>
+        <p class="tagline" data-i18n="tagline">Your shop, by voice</p>
+      </div>
+    </div>
+    <button id="langChip" class="chip" aria-label="Change language">EN</button>
+  </header>
+
+  <main id="main">
+    <!-- STOCK -->
+    <section id="view-stock" class="view active" aria-labelledby="tab-stock">
+      <div class="stats">
+        <div class="stat"><span class="stat-num" id="statProducts">0</span><span class="stat-label" data-i18n="products">Products</span></div>
+        <div class="stat warn"><span class="stat-num" id="statLow">0</span><span class="stat-label" data-i18n="low">Low stock</span></div>
+        <div class="stat"><span class="stat-num" id="statToday">0</span><span class="stat-label" data-i18n="today">Today's entries</span></div>
+      </div>
+
+      <div class="quick">
+        <button class="qa" data-manual="add_stock"><span class="qa-ic">＋</span><span data-i18n="add_stock">Add Stock</span></button>
+        <button class="qa" data-manual="sell_stock"><span class="qa-ic">−</span><span data-i18n="record_sale">Record Sale</span></button>
+        <button class="qa" data-manual="check_stock"><span class="qa-ic">?</span><span data-i18n="check_stock">Check Stock</span></button>
+      </div>
+
+      <div id="lowCard" class="card low-card hidden">
+        <div class="card-head">
+          <h2 data-i18n="low_card">Running low — order soon</h2>
+        </div>
+        <ul id="lowList" class="mini-list"></ul>
+        <div id="orderBox" class="hidden">
+          <h3 data-i18n="order_list">Order list</h3>
+          <ul id="orderList" class="mini-list"></ul>
+          <div class="row-btns">
+            <a id="shareOrder" class="btn wa" target="_blank" rel="noopener" data-i18n="share_wa">Share on WhatsApp</a>
+            <button id="clearOrders" class="btn ghost" data-i18n="clear">Clear</button>
+          </div>
+        </div>
+      </div>
+
+      <label class="search">
+        <span aria-hidden="true">🔍</span>
+        <input id="search" type="search" data-i18n-ph="search" placeholder="Search products" autocomplete="off" />
+      </label>
+      <ul id="productList" class="list"></ul>
+    </section>
+
+    <!-- KHATA -->
+    <section id="view-khata" class="view" aria-labelledby="tab-khata">
+      <div class="stats two">
+        <div class="stat warn"><span class="stat-num" id="statDue">₹0</span><span class="stat-label" data-i18n="total_due">Total credit due</span></div>
+        <div class="stat"><span class="stat-num" id="statDebtors">0</span><span class="stat-label" data-i18n="customers_owing">Customers owing</span></div>
+      </div>
+      <div class="quick two">
+        <button class="qa" data-khata="credit_give"><span class="qa-ic">₹+</span><span data-i18n="give_credit">Give Credit</span></button>
+        <button class="qa" data-khata="credit_payment"><span class="qa-ic">₹✓</span><span data-i18n="take_payment">Payment Received</span></button>
+      </div>
+      <p class="hint" data-i18n="khata_hint">Say: "Ramesh ne 500 udhaar liya" or "Lakshmi ne 200 jama kiye"</p>
+      <ul id="customerList" class="list"></ul>
+    </section>
+
+    <!-- HISTORY -->
+    <section id="view-history" class="view" aria-labelledby="tab-history">
+      <div class="row-btns spread">
+        <h2 data-i18n="history">History</h2>
+        <button id="undoBtn" class="btn ghost" data-i18n="undo_last">↶ Undo last</button>
+      </div>
+      <ul id="txList" class="list tx"></ul>
+    </section>
+
+    <!-- SETTINGS -->
+    <section id="view-settings" class="view" aria-labelledby="tab-settings">
+      <div class="card">
+        <h2 data-i18n="language">Language</h2>
+        <div id="langGrid" class="lang-grid small"></div>
+      </div>
+      <div class="card">
+        <label class="toggle"><input type="checkbox" id="optQuick" /><span><b data-i18n="quick_mode">Quick mode</b><small data-i18n="quick_mode_desc">Save clear commands without asking. Risky ones are still confirmed.</small></span></label>
+        <label class="toggle"><input type="checkbox" id="optAutoListen" checked /><span><b data-i18n="auto_listen">Hands-free replies</b><small data-i18n="auto_listen_desc">After a question, listen again automatically for your answer.</small></span></label>
+        <label class="toggle"><input type="checkbox" id="optSpeak" checked /><span><b data-i18n="speak_replies">Speak replies</b><small data-i18n="speak_replies_desc">Read answers out loud.</small></span></label>
+      </div>
+      <div class="card">
+        <h2 data-i18n="status">Status</h2>
+        <ul class="status-list">
+          <li><span data-i18n="speech_input">Speech input</span><b id="stSR">—</b></li>
+          <li><span data-i18n="speech_output">Voice output</span><b id="stTTS">—</b></li>
+          <li><span data-i18n="ai_parser">AI understanding (Claude)</span><b id="stAI">—</b></li>
+        </ul>
+      </div>
+      <div class="card">
+        <h2 data-i18n="examples">Try saying</h2>
+        <ul id="exampleList" class="examples"></ul>
+      </div>
+      <button id="resetBtn" class="btn danger wide" data-i18n="reset_demo">Reset demo data</button>
+    </section>
+  </main>
+
+  <button id="micFab" class="mic-fab" aria-label="Talk to Dukaan Dost">
+    <span class="mic-ic" aria-hidden="true">🎙️</span>
+    <span data-i18n="talk">Talk to Dukaan Dost</span>
+  </button>
+
+  <nav class="tabs" role="tablist">
+    <button role="tab" id="tab-stock" data-view="stock" class="active"><span>📦</span><b data-i18n="stock">Stock</b></button>
+    <button role="tab" id="tab-khata" data-view="khata"><span>📒</span><b data-i18n="khata">Khata</b></button>
+    <button role="tab" id="tab-history" data-view="history"><span>🕘</span><b data-i18n="history">History</b></button>
+    <button role="tab" id="tab-settings" data-view="settings"><span>⚙️</span><b data-i18n="settings">Settings</b></button>
+  </nav>
+
+  <!-- VOICE SHEET -->
+  <div id="voiceSheet" class="sheet hidden" role="dialog" aria-modal="true" aria-label="Voice assistant">
+    <div class="sheet-panel">
+      <button class="sheet-close" id="sheetClose" aria-label="Close">✕</button>
+      <div id="convo" class="convo" aria-live="polite"></div>
+
+      <div id="orb" class="orb idle" aria-hidden="true"><div class="orb-ring" id="orbRing"></div><span>🎙️</span></div>
+      <p id="voiceStatus" class="voice-status">…</p>
+
+      <div id="transcriptBox" class="transcript hidden">
+        <textarea id="transcript" rows="2" aria-label="What you said (editable)"></textarea>
+        <div class="row-btns">
+          <button id="useTranscript" class="btn primary" data-i18n="send">Send</button>
+          <button id="retryBtn" class="btn ghost" data-i18n="retry">🎙️ Retry</button>
+        </div>
+      </div>
+
+      <div id="choices" class="row-btns center hidden"></div>
+
+      <div id="confirmBox" class="confirm hidden">
+        <p id="confirmWarn" class="warn-text hidden"></p>
+        <div class="row-btns center">
+          <button id="yesBtn" class="btn primary big" data-i18n="yes">✓ Yes, save</button>
+          <button id="noBtn" class="btn ghost big" data-i18n="no">✕ No</button>
+        </div>
+        <button id="editBtn" class="link" data-i18n="edit">✎ Edit what I said</button>
+      </div>
+
+      <div id="examples" class="chips"></div>
+      <div class="sheet-foot">
+        <button id="typeBtn" class="link" data-i18n="type_instead">⌨ Type instead</button>
+        <button id="micAgain" class="btn primary round" aria-label="Speak">🎙️</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MANUAL FORM -->
+  <div id="formModal" class="sheet hidden" role="dialog" aria-modal="true">
+    <form id="manualForm" class="sheet-panel form">
+      <button type="button" class="sheet-close" data-close aria-label="Close">✕</button>
+      <h2 id="formTitle"></h2>
+      <div id="formFields"></div>
+      <button class="btn primary wide big" type="submit" data-i18n="continue">Continue</button>
+    </form>
+  </div>
+
+  <!-- LANGUAGE ONBOARDING -->
+  <div id="onboard" class="onboard hidden">
+    <img src="icon.svg" alt="" width="72" height="72" />
+    <h1>Dukaan Dost</h1>
+    <p>Choose your language · अपनी भाषा चुनें · మీ భాష ఎంచుకోండి</p>
+    <div id="onboardGrid" class="lang-grid"></div>
+  </div>
+
+  <div id="toast" class="toast hidden" role="status"></div>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>
