@@ -5,9 +5,9 @@ import { classifyYesNo, createI18n, store } from './utils.js';
 import {
   finishListening,
   listen,
+  mediaRecSupported,
   speak,
   srSupported,
-  startMeter,
   stopListening,
   stopMeter,
   stopSpeaking,
@@ -141,7 +141,7 @@ export default function App() {
       if (!settingsRef.current.speak) return;
       const cur = createI18n(langRef.current);
       setOrb({ mode: 'speaking', status: cur.tr('speaking') });
-      const ok = await speak(text, cur.speechLang);
+      const ok = await speak(text, cur.speechLang, { preferSarvam: Boolean(dataRef.current.sarvam) });
       if (!ok && bubbleId && !noVoiceWarnedRef.current) {
         noVoiceWarnedRef.current = true;
         setMessages((prev) =>
@@ -159,17 +159,18 @@ export default function App() {
     const cur = createI18n(langRef.current);
     setOrb({ mode: 'listening', status: cur.tr('listening') });
     if (settingsRef.current.counterMode) chimeListen();
-    startMeter((lvl) => {
-      if (ringRef.current) {
-        ringRef.current.style.transform = `scale(${1 + lvl * 0.6})`;
-      }
-    });
     const r = await listen(cur.speechLang, {
+      preferSarvam: Boolean(dataRef.current.sarvam),
       continuous,
       silenceMs,
+      onLevel: (lvl) => {
+        if (ringRef.current) {
+          ringRef.current.style.transform = `scale(${1 + lvl * 0.6})`;
+        }
+      },
+      onProcessing: () => setOrb({ mode: 'thinking', status: cur.tr('thinking') }),
       onInterim: (t) => setOrb({ mode: 'listening', status: `“${t}”` }),
     });
-    stopMeter();
     if (r.error) {
       const key =
         {
@@ -382,7 +383,8 @@ export default function App() {
   const listenCommand = useCallback(async () => {
     const cur = createI18n(langRef.current);
     resetPanels();
-    if (!srSupported) {
+    const canListen = srSupported || (Boolean(dataRef.current.sarvam) && mediaRecSupported);
+    if (!canListen) {
       setOrb({ mode: 'idle', status: cur.tr('no_sr') });
       showTranscriptEditor('');
       return;
@@ -476,7 +478,7 @@ export default function App() {
     const r = await api('/api/undo', { lang: cur.code });
     setData(r.state);
     showToast(r.message);
-    if (settingsRef.current.speak) speak(r.message, cur.speechLang);
+    if (settingsRef.current.speak) speak(r.message, cur.speechLang, { preferSarvam: Boolean(dataRef.current.sarvam) });
   }, [showToast]);
 
   const handleClearOrders = useCallback(async () => {
@@ -572,7 +574,7 @@ export default function App() {
         {view === 'settings' && (
           <SettingsView
             lang={lang}
-            aiEnabled={data.ai}
+            data={data}
             settings={settings}
             i18n={i18n}
             onChooseLang={handleChooseLang}

@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react';
 import { EXAMPLES, LANGS } from '../strings.js';
-import { srSupported, ttsSupported, voiceFor } from '../voice.js';
+import { mediaRecSupported, srSupported, ttsSupported, voiceFor } from '../voice.js';
 
 export default function SettingsView({
   lang,
-  aiEnabled,
+  data,
   settings,
   i18n,
   onChooseLang,
@@ -23,6 +23,10 @@ export default function SettingsView({
 
   const voice = voiceFor(speechLang);
   const examples = EXAMPLES[code] || EXAMPLES.en;
+  const sarvamReady = Boolean(data?.sarvam);
+  const sttReady = (sarvamReady && mediaRecSupported) || srSupported;
+  const ttsReady = sarvamReady || Boolean(voice);
+  const aiReady = Boolean(data?.ai);
 
   const handleReset = () => {
     if (window.confirm(tr('reset_confirm'))) {
@@ -102,24 +106,34 @@ export default function SettingsView({
           <li>
             <span>{tr('speech_input')}</span>
             <b>
-              <span className={srSupported ? 'ok' : 'bad'}>
-                {srSupported ? `${tr('available')} (${speechLang})` : tr('unavailable')}
+              <span className={sttReady ? 'ok' : 'bad'}>
+                {sarvamReady && mediaRecSupported
+                  ? `Sarvam AI (${speechLang})`
+                  : srSupported
+                    ? `${tr('available')} (${speechLang})`
+                    : tr('unavailable')}
               </span>
             </b>
           </li>
           <li>
             <span>{tr('speech_output')}</span>
             <b>
-              <span className={voice ? 'ok' : 'bad'}>
-                {voice ? voice.name : ttsSupported ? tr('no_voice') : tr('unavailable')}
+              <span className={ttsReady ? 'ok' : 'bad'}>
+                {sarvamReady
+                  ? `Sarvam Bulbul (${speechLang})`
+                  : voice
+                    ? voice.name
+                    : ttsSupported
+                      ? tr('no_voice')
+                      : tr('unavailable')}
               </span>
             </b>
           </li>
           <li>
             <span>{tr('ai_parser')}</span>
             <b>
-              <span className={aiEnabled ? 'ok' : 'bad'}>
-                {aiEnabled ? tr('ai_on') : tr('ai_off')}
+              <span className={aiReady ? 'ok' : 'bad'}>
+                {aiReady ? `${tr('ai_on')} (${data.aiProvider || 'AI'})` : tr('ai_off')}
               </span>
             </b>
           </li>

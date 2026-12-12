@@ -47,8 +47,9 @@ Optional settings (copy `.env.example` to `.env`):
 
 | Variable | Purpose |
 |---|---|
-| `GEMINI_API_KEY` | Turns on **AI understanding** with Google Gemini as a fallback for sentences the offline parser can't work out (also accepts `GOOGLE_API_KEY`). If it isn't set, Settings shows "Key not set" and everything else works. |
-| `GEMINI_MODEL` | Gemini model for the fallback (default `gemini-2.5-flash`). |
+| `SARVAM_API_KEY` | Turns on **Sarvam AI** Indic Speech-to-Text (`saaras:v4`), natural Indic Text-to-Speech (`bulbul:v3`), and Sarvam NLU (`sarvam-105b`). |
+| `GEMINI_API_KEY` | Turns on **Google Gemini** NLU (`gemini-2.5-flash`). Also accepts `GOOGLE_API_KEY`. |
+| `AI_PROVIDER` | Primary NLU provider when multiple keys are set (`auto`, `sarvam`, or `gemini`; default `auto`). |
 | `PORT` | Host port (default 3000). |
 
 Without Docker: `npm install && npm start` (Node 20+; builds the React frontend and starts the server). For hot-reloading UI development, run `npm run dev:server` and `npm run dev` in separate terminals. Tests: `npm test`.
@@ -70,13 +71,14 @@ server/            Node.js (no framework), one dependency
   parser.js        Offline multilingual rule parser (intent, entity, number, unit)
   lexicon.js       Keyword stems, units and number words for 5 languages
   engine.js        Follow-ups, confirmations, validation, apply, undo
-  ai.js            Optional Google Gemini fallback (structured JSON output)
+  ai.js            AI-first NLU orchestrator (Gemini + Sarvam LLM with structured JSON)
+  sarvam.js        Sarvam AI client (STT saaras:v4, TTS bulbul:v3, Chat sarvam-105b)
   i18n.js          Spoken replies in 5 languages
   store.js         JSON-file store on a Docker volume (swap for Postgres/Supabase later)
-test/              node:test suite: 41 cases across languages and flows
+test/              node:test suite: 49 cases across languages and flows
 ```
 
-**Hybrid understanding:** rules first, because they are instant, free and work offline, and they handle the everyday phrasings. Gemini is used only when the rules fail, so AI costs stay small and stay tied to the hard cases.
+**AI-first with offline backup:** When `SARVAM_API_KEY` or `GEMINI_API_KEY` is configured, Sarvam handles Indic voice I/O (`saaras:v4` + `bulbul:v3`) and Gemini/Sarvam handles natural, messy, self-corrected speech as the primary NLU engine—while Web Speech API and the deterministic offline rule parser act as automatic zero-downtime backups if the network or APIs are unavailable.
 
 ## Third-party dependencies and risks
 

@@ -321,3 +321,28 @@ test('customer has bought + misheard owes/ohms Rs 200 compounds correctly', asyn
   assert.equal(r2.actions[1].customerName, 'Divya');
   assert.equal(r2.actions[1].amount, 200);
 });
+
+test('aiFirst uses AI as primary NLU and falls back to offline rules on error', async () => {
+  let calls = 0;
+  const primaryAi = async () => {
+    calls++;
+    return {
+      actions: [
+        { intent: 'sell_stock', text: 'x', productId: 'biscuit', productName: null, quantity: 5, unit: 'packet', customerId: null, customerName: 'Divya', amount: null, confidence: 0.85, source: 'ai' },
+      ],
+      corrections: [],
+    };
+  };
+  const r1 = await handleCommand({ text: '5 biscuit packets sold', lang: 'en' }, seed(), { aiParse: primaryAi, aiFirst: true });
+  assert.equal(calls, 1);
+  assert.equal(r1.kind, 'confirm');
+  assert.equal(r1.action.type, 'stock_sell');
+  assert.equal(r1.risky, false); // routine AI-parsed action stays fast in Counter/Quick mode
+
+  const failingAi = async () => { throw new Error('network down'); };
+  const r2 = await handleCommand({ text: '20 rice bags aaye', lang: 'en' }, seed(), { aiParse: failingAi, aiFirst: true });
+  assert.equal(r2.kind, 'confirm');
+  assert.equal(r2.action.type, 'stock_add');
+  assert.equal(r2.action.productId, 'rice');
+  assert.equal(r2.action.qty, 20);
+});

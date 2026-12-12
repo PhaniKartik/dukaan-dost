@@ -150,7 +150,7 @@ function resolveBatch(parses, db, lang, corrections = []) {
   };
 }
 
-export async function handleCommand(input, db, { aiParse } = {}) {
+export async function handleCommand(input, db, { aiParse, aiFirst = false } = {}) {
   const lang = input.lang || 'en';
   if (input.structured) {
     const parse = { quantity: null, unit: null, productId: null, productName: null, customerId: null, customerName: null, amount: null, ...input.structured, source: 'manual', confidence: 1 };
@@ -168,6 +168,19 @@ export async function handleCommand(input, db, { aiParse } = {}) {
     const p = mergeContext(parseCommand(c, db), input.context, db);
     if (!parse) parse = p;
     if (p.intent !== 'unknown') { parse = p; break; }
+  }
+
+  // AI-first mode: use Sarvam / Gemini as the primary NLU engine for natural speech,
+  // keeping the offline rule parser as the instant zero-downtime backup.
+  if (aiFirst && aiParse && !input.context && parse?.intent !== 'undo') {
+    try {
+      const ai = normalizeAiResult(await aiParse(input.text, db, lang), input.text);
+      if (ai) {
+        return resolveBatch(ai.actions, db, lang, ai.corrections);
+      }
+    } catch (e) {
+      console.warn('[ai-first] falling back to offline rules:', e.message);
+    }
   }
 
   if (!parse && !offlineBatch) return err(t(lang, 'not_understood'));
@@ -229,7 +242,7 @@ export function resolve(parse, db, lang) {
       if (q < 0) return err(t(lang, 'bad_qty'));
       const vars = { product: pName, qty: fmt(q), unit: uLabel };
       const warning = product && parse.unit && parse.unit !== product.unit ? t(lang, 'unit_note', { product: pName, unit: uLabel }) : null;
-      const risky = Boolean(warning) || q >= 200 || parse.source === 'ai' || parse.confidence < 0.7;
+      const risky = Boolean(warning) || q >= 200 || parse.confidence < 0.7;
       if (!product) {
         return { kind: 'confirm', message: t(lang, 'confirm_new_product', vars), risky: true, action: { type: 'product_create', name: parse.productName, unit, qty: q, text: parse.text } };
       }
@@ -266,7 +279,7 @@ export function resolve(parse, db, lang) {
       let message = t(lang, give ? 'confirm_credit_give' : 'confirm_credit_pay', { customer: name, amount: money(amount) });
       if (!customer) message += t(lang, 'new_customer', { customer: name });
       return {
-        kind: 'confirm', message, risky: !customer || amount >= 5000 || parse.source === 'ai' || parse.confidence < 0.7,
+        kind: 'confirm', message, risky: !customer || amount >= 5000 || parse.confidence < 0.7,
         highlight: customer?.id, view: 'khata',
         action: { type: give ? 'credit_give' : 'credit_pay', customerId: customer?.id || null, customerName: customer ? null : name, amount, text: parse.text, source: parse.source },
       };
