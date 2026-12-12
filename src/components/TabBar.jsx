@@ -1,23 +1,27 @@
+import { IconHistory, IconKhata, IconSettings, IconStock } from './Icons.jsx';
+
 const TABS = [
-  { id: 'stock', icon: '📦', key: 'stock' },
-  { id: 'khata', icon: '📒', key: 'khata' },
-  { id: 'history', icon: '🕘', key: 'history' },
-  { id: 'settings', icon: '⚙️', key: 'settings' },
+  { id: 'stock', Icon: IconStock, key: 'stock' },
+  { id: 'khata', Icon: IconKhata, key: 'khata' },
+  { id: 'history', Icon: IconHistory, key: 'history' },
+  { id: 'settings', Icon: IconSettings, key: 'settings' },
 ];
 
 export default function TabBar({ view, onChangeView, tr }) {
   return (
     <nav className="tabs" role="tablist">
-      {TABS.map((tab) => (
+      {TABS.map(({ id, Icon, key }) => (
         <button
-          key={tab.id}
+          key={id}
           role="tab"
-          aria-selected={view === tab.id}
-          className={view === tab.id ? 'active' : ''}
-          onClick={() => onChangeView(tab.id)}
+          aria-selected={view === id}
+          className={view === id ? 'active' : ''}
+          onClick={() => onChangeView(id)}
         >
-          <span>{tab.icon}</span>
-          <b>{tr(tab.key)}</b>
+          <span className="tab-ic">
+            <Icon size={22} />
+          </span>
+          <b>{tr(key)}</b>
         </button>
       ))}
     </nav>

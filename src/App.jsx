@@ -13,6 +13,7 @@ import {
   stopSpeaking,
 } from './voice.js';
 import { chimeError, chimeListen, chimeSaved } from './earcons.js';
+import { IconMic } from './components/Icons.jsx';
 import Header from './components/Header.jsx';
 import StockView from './components/StockView.jsx';
 import KhataView from './components/KhataView.jsx';
@@ -119,9 +120,9 @@ export default function App() {
     flashTimerRef.current = setTimeout(() => setFlashId(null), 1800);
   }, []);
 
-  const addBubble = useCallback((text, who = 'bot', cls = '') => {
+  const addBubble = useCallback((text, who = 'bot', cls = '', meta = null) => {
     const id = msgIdRef.current++;
-    setMessages((prev) => [...prev, { id, text, who, cls, noVoiceNote: false }]);
+    setMessages((prev) => [...prev, { id, text, who, cls, meta, noVoiceNote: false }]);
     return id;
   }, []);
 
@@ -238,7 +239,7 @@ export default function App() {
         if ((settingsRef.current.quick || settingsRef.current.counterMode) && !res.risky) {
           return applyProposalRef.current();
         }
-        const bid = addBubble(res.message);
+        const bid = addBubble(res.message, 'bot', '', res.meta);
         setConfirmState({
           warning: res.warning || '',
           batchSummary: res.batchSummary || [],
@@ -259,7 +260,7 @@ export default function App() {
 
       if (res.kind === 'ask') {
         pendingRef.current = res.context;
-        const bid = addBubble(res.message);
+        const bid = addBubble(res.message, 'bot', '', res.meta);
         if (res.choices?.length) setChoices(res.choices);
         await say(res.message, bid);
         if (
@@ -275,7 +276,7 @@ export default function App() {
       }
 
       pendingRef.current = null;
-      const bid = addBubble(res.message, 'bot', res.kind === 'error' ? 'error' : '');
+      const bid = addBubble(res.message, 'bot', res.kind === 'error' ? 'error' : '', res.meta);
       if (res.kind === 'error') {
         chimeError();
         showTranscriptEditor(lastTextRef.current);
@@ -491,19 +492,24 @@ export default function App() {
     setData(r.state);
   }, []);
 
-  const handleSetThreshold = useCallback(async (product) => {
-    const cur = createI18n(langRef.current);
-    const v = window.prompt(
-      `${cur.pname(product)} — ${cur.tr('threshold')} (${cur.unitL(product.unit)})`,
-      product.threshold
-    );
-    if (v === null || v.trim() === '' || !(Number(v) >= 0)) return;
-    const r = await api('/api/products/threshold', {
-      productId: product.id,
-      threshold: Number(v),
-    });
-    setData(r.state);
+  const handleSetThreshold = useCallback((product) => {
+    setFormModal({ kind: 'threshold', preset: { productId: product.id } });
   }, []);
+
+  const handleSaveThreshold = useCallback(
+    async (productId, threshold) => {
+      if (!(Number(threshold) >= 0)) return;
+      setFormModal(null);
+      const r = await api('/api/products/threshold', {
+        productId,
+        threshold: Number(threshold),
+      });
+      setData(r.state);
+      triggerFlash(productId);
+      showToast(createI18n(langRef.current).tr('saved'));
+    },
+    [showToast, triggerFlash]
+  );
 
   const handleOrder = useCallback(
     (product) => {
@@ -542,6 +548,14 @@ export default function App() {
       <Header
         tr={i18n.tr}
         langLabel={i18n.langLabel}
+        speak={settings.speak}
+        counterMode={settings.counterMode}
+        onToggleSpeak={() => {
+          const next = !settingsRef.current.speak;
+          if (!next) stopSpeaking();
+          handleChangeSetting('speak', next);
+        }}
+        onToggleCounterMode={() => handleChangeSetting('counterMode', !settingsRef.current.counterMode)}
         onOpenLang={() => setShowOnboard(true)}
       />
 
@@ -591,7 +605,7 @@ export default function App() {
         onClick={openSheet}
       >
         <span className="mic-ic" aria-hidden="true">
-          🎙️
+          <IconMic size={20} />
         </span>
         <span>{i18n.tr('talk')}</span>
       </button>
@@ -678,6 +692,7 @@ export default function App() {
         i18n={i18n}
         onClose={() => setFormModal(null)}
         onSubmit={handleManualSubmit}
+        onSaveThreshold={handleSaveThreshold}
       />
 
       <OnboardingModal

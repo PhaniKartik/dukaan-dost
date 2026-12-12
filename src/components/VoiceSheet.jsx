@@ -1,5 +1,16 @@
 import { useEffect, useRef } from 'react';
 import { EXAMPLES } from '../strings.js';
+import { IconMic } from './Icons.jsx';
+
+function formatEngineBadge(meta) {
+  if (!meta || meta.engine === 'manual') return null;
+  if (meta.engine === 'ai') {
+    const who = meta.provider === 'sarvam' ? 'Sarvam' : meta.provider === 'gemini' ? 'Gemini' : 'AI';
+    const label = meta.mode === 'fallback' ? `AI Fallback (${who})` : `AI (${who})`;
+    return { cls: 'ai', text: `✨ ${label} · ${meta.ms}ms` };
+  }
+  return { cls: 'offline', text: `⚡ Offline · ${meta.ms}ms` };
+}
 
 export default function VoiceSheet({
   open,
@@ -46,6 +57,7 @@ export default function VoiceSheet({
 
   const examples = (EXAMPLES[code] || EXAMPLES.en).slice(0, 4);
   const batchCount = confirmState?.batchSummary?.length || 0;
+  const hideExamples = Boolean(confirmState) || transcriptOpen;
 
   return (
     <div
@@ -74,17 +86,21 @@ export default function VoiceSheet({
         </button>
 
         <div ref={convoRef} className="convo" aria-live="polite">
-          {messages.map((m) => (
-            <div key={m.id} className={`bubble ${m.who} ${m.cls || ''}`}>
-              {m.text}
-              {m.noVoiceNote && <span className="note">🔇 {tr('no_voice')}</span>}
-            </div>
-          ))}
+          {messages.map((m) => {
+            const badge = m.who === 'bot' ? formatEngineBadge(m.meta) : null;
+            return (
+              <div key={m.id} className={`bubble ${m.who} ${m.cls || ''}`}>
+                {m.text}
+                {badge && <span className={`engine-pill ${badge.cls}`}>{badge.text}</span>}
+                {m.noVoiceNote && <span className="note">🔇 {tr('no_voice')}</span>}
+              </div>
+            );
+          })}
         </div>
 
         <div className={`orb ${orb.mode}`} aria-hidden="true" onClick={onOrbTap}>
           <div ref={ringRef} className="orb-ring" />
-          <span>🎙️</span>
+          <IconMic size={40} />
         </div>
         <p className="voice-status">{orb.status}</p>
         {orb.mode === 'listening' && (
@@ -166,13 +182,15 @@ export default function VoiceSheet({
           </div>
         )}
 
-        <div className="chips">
-          {examples.map((ex) => (
-            <button key={ex} type="button" onClick={() => onSelectExample(ex)}>
-              {ex}
-            </button>
-          ))}
-        </div>
+        {!hideExamples && (
+          <div className="chips">
+            {examples.map((ex) => (
+              <button key={ex} type="button" onClick={() => onSelectExample(ex)}>
+                {ex}
+              </button>
+            ))}
+          </div>
+        )}
 
         <div className="sheet-foot">
           <button type="button" className="link" onClick={onTypeInstead}>
@@ -184,7 +202,7 @@ export default function VoiceSheet({
             aria-label="Speak"
             onClick={onOrbTap}
           >
-            🎙️
+            <IconMic size={24} />
           </button>
         </div>
       </div>

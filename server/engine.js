@@ -65,10 +65,10 @@ function normalizeAiResult(ai, text) {
   if (Array.isArray(ai.actions)) {
     const valid = ai.actions.filter((a) => a && a.intent !== 'unknown');
     if (!valid.length) return null;
-    return { actions: valid, corrections: ai.corrections || [] };
+    return { actions: valid, corrections: ai.corrections || [], provider: ai.provider || 'ai' };
   }
   if (ai.intent && ai.intent !== 'unknown') {
-    return { actions: [{ ...ai, text }], corrections: [] };
+    return { actions: [{ ...ai, text }], corrections: [], provider: ai.provider || 'ai' };
   }
   return null;
 }
@@ -151,12 +151,18 @@ function resolveBatch(parses, db, lang, corrections = []) {
 }
 
 export async function handleCommand(input, db, { aiParse, aiFirst = false } = {}) {
+  const t0 = performance.now();
   const lang = input.lang || 'en';
+  const withMeta = (res, engine, provider = null, mode = 'offline') => {
+    res.meta = { engine, provider, mode, ms: Math.max(1, Math.round(performance.now() - t0)) };
+    return res;
+  };
+
   if (input.structured) {
     const parse = { quantity: null, unit: null, productId: null, productName: null, customerId: null, customerName: null, amount: null, ...input.structured, source: 'manual', confidence: 1 };
     const res = resolve(parse, db, lang);
     res.parse = parse;
-    return res;
+    return withMeta(res, 'manual', null, 'manual');
   }
 
   const candidates = [input.text, ...(input.alternatives || [])].filter((s) => s && s.trim());
@@ -176,14 +182,14 @@ export async function handleCommand(input, db, { aiParse, aiFirst = false } = {}
     try {
       const ai = normalizeAiResult(await aiParse(input.text, db, lang), input.text);
       if (ai) {
-        return resolveBatch(ai.actions, db, lang, ai.corrections);
+        return withMeta(resolveBatch(ai.actions, db, lang, ai.corrections), 'ai', ai.provider, 'primary');
       }
     } catch (e) {
       console.warn('[ai-first] falling back to offline rules:', e.message);
     }
   }
 
-  if (!parse && !offlineBatch) return err(t(lang, 'not_understood'));
+  if (!parse && !offlineBatch) return withMeta(err(t(lang, 'not_understood')), 'rules', null, 'offline');
 
   const weak = !parse || parse.intent === 'unknown' || parse.confidence < 0.6
     || (['add_stock', 'sell_stock', 'set_stock', 'restock', 'check_stock'].includes(parse.intent) && !parse.productId && !parse.productName);
@@ -193,9 +199,12 @@ export async function handleCommand(input, db, { aiParse, aiFirst = false } = {}
       const ai = normalizeAiResult(await aiParse(input.text, db, lang), input.text);
       if (ai) {
         if (ai.actions.length > 1 || ai.corrections.length > 0) {
-          return resolveBatch(ai.actions, db, lang, ai.corrections);
+          return withMeta(resolveBatch(ai.actions, db, lang, ai.corrections), 'ai', ai.provider, 'fallback');
         }
         parse = mergeContext(ai.actions[0], input.context, db);
+        const res = resolve(parse, db, lang);
+        res.parse = parse;
+        return withMeta(res, 'ai', ai.provider, 'fallback');
       }
     } catch (e) {
       console.warn('[ai] falling back to rules:', e.message);
@@ -203,12 +212,12 @@ export async function handleCommand(input, db, { aiParse, aiFirst = false } = {}
   }
 
   if (offlineBatch && offlineBatch.actions.length) {
-    return resolveBatch(offlineBatch.actions, db, lang, offlineBatch.corrections);
+    return withMeta(resolveBatch(offlineBatch.actions, db, lang, offlineBatch.corrections), 'rules', null, 'offline');
   }
 
   const res = resolve(parse, db, lang);
   res.parse = parse;
-  return res;
+  return withMeta(res, 'rules', null, 'offline');
 }
 
 export function resolve(parse, db, lang) {

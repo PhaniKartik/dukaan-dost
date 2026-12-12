@@ -10,8 +10,10 @@ const TITLES = {
   credit_payment: 'take_payment',
 };
 
-function ManualFormContent({ kind, preset, products, customers, i18n, onClose, onSubmit }) {
+function ManualFormContent({ kind, preset, products, customers, i18n, onClose, onSubmit, onSaveThreshold }) {
   const { tr, pname, unitL } = i18n;
+  const isThreshold = kind === 'threshold';
+  const thresholdProduct = isThreshold ? products.find((p) => p.id === preset?.productId) : null;
   const isCredit = kind.startsWith('credit');
   const filteredCustomers = customers.filter((c) => kind === 'credit_give' || c.balance > 0);
 
@@ -33,12 +35,19 @@ function ManualFormContent({ kind, preset, products, customers, i18n, onClose, o
   const [itemName, setItemName] = useState('');
   const [unit, setUnit] = useState('piece');
   const [qty, setQty] = useState('');
+  const [thresholdVal, setThresholdVal] = useState(
+    thresholdProduct ? String(thresholdProduct.threshold) : '0'
+  );
 
   const newCustomerRef = useRef(null);
   const newItemRef = useRef(null);
 
   const handleSubmit = (e) => {
     e.preventDefault();
+    if (isThreshold && thresholdProduct) {
+      onSaveThreshold(thresholdProduct.id, Number(thresholdVal));
+      return;
+    }
     let structured;
     if (isCredit) {
       const trimmed = customerName.trim();
@@ -80,9 +89,30 @@ function ManualFormContent({ kind, preset, products, customers, i18n, onClose, o
       <button type="button" className="sheet-close" aria-label="Close" onClick={onClose}>
         ✕
       </button>
-      <h2>{tr(TITLES[kind])}</h2>
+      <h2>
+        {isThreshold && thresholdProduct
+          ? `${pname(thresholdProduct)} — ${tr('threshold')}`
+          : tr(TITLES[kind])}
+      </h2>
       <div>
-        {isCredit ? (
+        {isThreshold && thresholdProduct ? (
+          <>
+            <label htmlFor="fThreshold">
+              {tr('threshold')} ({unitL(thresholdProduct.unit)})
+            </label>
+            <input
+              id="fThreshold"
+              type="number"
+              inputMode="decimal"
+              min="0"
+              step="any"
+              required
+              autoFocus
+              value={thresholdVal}
+              onChange={(e) => setThresholdVal(e.target.value)}
+            />
+          </>
+        ) : isCredit ? (
           <>
             <label htmlFor="fCustomer">{tr('customer')}</label>
             <select
@@ -182,7 +212,15 @@ function ManualFormContent({ kind, preset, products, customers, i18n, onClose, o
   );
 }
 
-export default function ManualFormModal({ modal, products, customers, i18n, onClose, onSubmit }) {
+export default function ManualFormModal({
+  modal,
+  products,
+  customers,
+  i18n,
+  onClose,
+  onSubmit,
+  onSaveThreshold,
+}) {
   if (!modal) return null;
 
   return (
@@ -203,6 +241,7 @@ export default function ManualFormModal({ modal, products, customers, i18n, onCl
         i18n={i18n}
         onClose={onClose}
         onSubmit={onSubmit}
+        onSaveThreshold={onSaveThreshold}
       />
     </div>
   );
