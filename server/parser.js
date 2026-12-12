@@ -52,6 +52,14 @@ const SUFFIXES = NAME_SUFFIXES.map(normWord);
 // that "Rameshwar" is NOT taken to be Ramesh.
 const NAME_TAILS = new Set([...SUFFIXES, 'ji', 'ko', 'ka', 'ki', 'ke', 'ne', 'se', 'ku', 'garu', 'gaaru', 'bhai', 'जी'].map(normWord));
 const CREDIT_INTENTS = new Set(['credit_give', 'credit_payment', 'credit_check']);
+const TOOK_WORDS = new Set([
+  'took', 'take', 'taken', 'liya', 'liye',
+  'teeskunnadu', 'teeskundi', 'teesukunnadu', 'teesukundi', 'tisukunnadu', 'tisukundi', 'teeskunnaru',
+  'लिया', 'लिए', 'తీసుకున్నాడు', 'తీసుకుంది', 'తీసుకున్నారు', 'తీసుకున్నది',
+  'வாங்கினார்', 'வாங்கினாள்', 'வாங்கினான்', 'ತೆಗೆದುಕೊಂಡರು', 'ತೆಗೆದುಕೊಂಡ', 'ತೆಗೆದುಕೊಂಡಳು',
+].map(normWord));
+const BOUGHT_STEMS = ['bought', 'purchas', 'kharid', 'konna', 'vaangin'].map(normWord);
+const CREDIT_MISHEAR = new Set(['ohms', 'ohm', 'olds', 'owed', 'own', 'owns', 'os', 'oz']);
 
 const isNumeric = (t) => /^\d+(\.\d+)?$/.test(t);
 
@@ -242,6 +250,7 @@ function analyse(tokens, rawText, db) {
     pay: has(tokens, text, 'pay'),
     gave: has(tokens, text, 'gave'),
     due: has(tokens, text, 'due'),
+    undo: has(tokens, text, 'undo') || phraseHas(text, W.undo),
   };
   const out = {
     intent: 'unknown', text: rawText, quantity, unit,
@@ -249,6 +258,11 @@ function analyse(tokens, rawText, db) {
     customerId: customer?.id ?? null, customerName: null,
     amount: null, confidence: 0.9, source: 'rules',
   };
+
+  if (f.undo && !numbers.length && !product && !customer) {
+    out.intent = 'undo';
+    return out;
+  }
 
   // Words that are not keywords/numbers/known names: candidate new product or customer name.
   const known = new Set();
@@ -259,15 +273,17 @@ function analyse(tokens, rawText, db) {
   const restUnknown = rest.filter((t) => ![...known].some((k) => k.length >= 3 && t.startsWith(k)) && !known.has(t));
 
   // ---------- Credit ledger (khata) ----------
-  const creditish = f.credit || f.pay || f.due || (customer && (f.gave || numbers.length > 0) && !product);
+  const hasCurrency = tokens.some((t) => CURRENCY.some((c) => t === c || (c.length > 1 && t.startsWith(c))));
+  const creditish = f.credit || f.pay || f.due || (hasCurrency && !product && !f.add && !f.sell && !f.order && !f.set) || (customer && (f.gave || numbers.length > 0) && !product);
   if (creditish && !(product && (f.add || f.sell) && !f.credit && !f.pay)) {
     const amount = quantity;
     const cust = customer || null;
-    const newName = !cust && restUnknown.length ? pretty(stripSuffix(restUnknown[0])) : null;
+    const custRest = hasCurrency ? restUnknown.filter((w) => !CREDIT_MISHEAR.has(w)) : restUnknown;
+    const newName = !cust && custRest.length ? pretty(stripSuffix(custRest[0])) : null;
     out.customerName = newName;
     out.amount = amount;
     if (f.pay || (f.gave && !f.credit && cust)) out.intent = 'credit_payment';
-    else if (f.credit && amount) out.intent = 'credit_give';
+    else if ((f.credit || (f.due && !f.check) || (hasCurrency && !f.check)) && amount) out.intent = 'credit_give';
     else if (f.due || f.check || f.credit) out.intent = 'credit_check';
     else if (cust && amount) { out.intent = 'credit_give'; out.confidence = 0.6; }
     if (out.intent !== 'unknown') return out;
@@ -276,8 +292,20 @@ function analyse(tokens, rawText, db) {
   // ---------- Inventory ----------
   if (!product && restUnknown.length) out.productName = pretty(restUnknown.slice(0, 3).join(' '));
 
+  const hasTook = tokens.some((t) => TOOK_WORDS.has(t));
+  const hasBought = tokenHas(tokens, BOUGHT_STEMS);
+  const digitsPresent = numbers.length > 0;
+  const candidateName = !customer && restUnknown.length && nameable(restUnknown[0], digitsPresent)
+    ? pretty(stripSuffix(restUnknown[0]))
+    : null;
+  const saleWithPerson = Boolean(product && numbers.length && (customer || (candidateName && (hasTook || hasBought || f.sell))));
+
   if (f.order) out.intent = (product || out.productName) ? 'restock' : 'low_stock';
-  else if (f.sell) out.intent = 'sell_stock';
+  else if (f.sell || ((hasTook || hasBought) && saleWithPerson)) {
+    out.intent = 'sell_stock';
+    if (customer) out.customerId = customer.id;
+    else if (candidateName) out.customerName = candidateName;
+  }
   else if (f.add) out.intent = 'add_stock';
   else if (f.check && !numbers.length) out.intent = 'check_stock';
   else if ((f.set || f.stock) && numbers.length) out.intent = 'set_stock';
@@ -288,4 +316,150 @@ function analyse(tokens, rawText, db) {
 
   if (out.intent === 'unknown' && !product && !numbers.length) out.confidence = 0.2;
   return out;
+}
+
+// ------------------------------------------------------------------ compound & self-corrections
+const REPAIR_WORDS = '(?:wait\\s+no|no\\s+wait|sorry|actually|i\\s+mean|nahi\\s+nahi|nahi|matlab|galat|नहीं|सॉरी|मतलब|కాదు|సారీ)';
+const REPAIR_RE = new RegExp(`[\\s,]*(?:\\b${REPAIR_WORDS}\\b|नहीं|सॉरी|मतलब|కాదు|సారీ)[\\s,]*`, 'iu');
+const REPAIR_TEST_RE = new RegExp(`(?:\\b${REPAIR_WORDS}\\b|नहीं|सॉरी|मतलब|కాదు|సారీ)`, 'iu');
+const CLAUSE_SPLIT_RE = /\s*(?:,|;|—|\s+(?:and|aur|plus|or|మరియు|ఇంకా|மற்றும்|ಮತ್ತು|और|तथा)\s+)\s*/iu;
+const STOCK_WRITE_INTENTS = new Set(['add_stock', 'sell_stock', 'restock', 'set_stock']);
+
+export function hasCompoundOrRepairCue(rawText) {
+  const s = String(rawText || '');
+  return REPAIR_TEST_RE.test(s) || CLAUSE_SPLIT_RE.test(s);
+}
+
+function resolveRepairSegment(segmentText, db) {
+  const parts = String(segmentText || '').split(REPAIR_RE).map((p) => p.trim()).filter(Boolean);
+  if (parts.length < 2) {
+    return { parse: parseCommand(segmentText, db), corrections: [] };
+  }
+
+  let acc = parseCommand(parts[0], db);
+  const corrections = [];
+
+  for (let i = 1; i < parts.length; i++) {
+    let next = parseCommand(parts[i], db);
+    // Bare customer name on the right side ("... sorry Suresh")
+    if (next.intent === 'unknown' && !next.productId && !next.customerId && next.quantity == null) {
+      const who = parseName(parts[i], db);
+      if (who) next = { ...next, ...who };
+    }
+
+    const merged = { ...acc, text: segmentText };
+    const isCredit = ['credit_give', 'credit_payment', 'credit_check'].includes(next.intent)
+      || ['credit_give', 'credit_payment', 'credit_check'].includes(acc.intent);
+
+    // Track human-readable correction notes
+    if (next.productId && acc.productId && next.productId !== acc.productId) {
+      const oldP = db.products.find((p) => p.id === acc.productId)?.name || acc.productId;
+      const newP = db.products.find((p) => p.id === next.productId)?.name || next.productId;
+      corrections.push(`${oldP} → ${newP}`);
+      merged.productId = next.productId;
+      merged.productName = null;
+    } else if (next.productId && !acc.productId) {
+      merged.productId = next.productId;
+      merged.productName = null;
+    } else if (next.productName && !next.productId) {
+      merged.productName = next.productName;
+    }
+
+    if (next.customerId && acc.customerId && next.customerId !== acc.customerId) {
+      const oldC = db.customers.find((c) => c.id === acc.customerId)?.name || acc.customerId;
+      const newC = db.customers.find((c) => c.id === next.customerId)?.name || next.customerId;
+      corrections.push(`${oldC} → ${newC}`);
+      merged.customerId = next.customerId;
+      merged.customerName = null;
+    } else if (next.customerName && (acc.customerId || acc.customerName)) {
+      const oldC = acc.customerId ? (db.customers.find((c) => c.id === acc.customerId)?.name || acc.customerId) : acc.customerName;
+      if (oldC !== next.customerName) corrections.push(`${oldC} → ${next.customerName}`);
+      merged.customerId = null;
+      merged.customerName = next.customerName;
+    } else if (next.customerId && !acc.customerId) {
+      merged.customerId = next.customerId;
+      merged.customerName = null;
+    }
+
+    if (isCredit) {
+      const nextAmt = next.amount ?? next.quantity;
+      const prevAmt = acc.amount ?? acc.quantity;
+      if (nextAmt != null && prevAmt != null && nextAmt !== prevAmt) {
+        corrections.push(`₹${prevAmt} → ₹${nextAmt}`);
+      }
+      if (nextAmt != null) merged.amount = nextAmt;
+    } else {
+      if (next.quantity != null && acc.quantity != null && next.quantity !== acc.quantity) {
+        corrections.push(`${acc.quantity} → ${next.quantity}`);
+      }
+      if (next.quantity != null) merged.quantity = next.quantity;
+    }
+
+    if (next.unit) merged.unit = next.unit;
+    if (next.intent !== 'unknown' && !next.implicit) merged.intent = next.intent;
+    acc = merged;
+  }
+
+  return { parse: acc, corrections };
+}
+
+/**
+ * Offline parser for multi-item / compound sentences and mid-sentence repairs.
+ * Returns { actions: Parse[], corrections: string[] } or null if single-command suffices.
+ */
+export function parseBatchOffline(rawText, db) {
+  const hasRepair = REPAIR_TEST_RE.test(rawText);
+  // Keep repair markers glued with spaces so ", wait no," doesn't break into an empty comma clause.
+  const prepared = String(rawText || '').replace(
+    new RegExp(`[,\\s]*(${REPAIR_WORDS})[,\\s]*`, 'giu'),
+    ' $1 '
+  );
+  const rawClauses = prepared.split(CLAUSE_SPLIT_RE).map((s) => s.trim()).filter(Boolean);
+
+  if (rawClauses.length <= 1) {
+    if (!hasRepair) return null;
+    const { parse, corrections } = resolveRepairSegment(prepared, db);
+    if (!corrections.length && parse.intent === 'unknown') return null;
+    return { actions: [parse], corrections };
+  }
+
+  const resolved = rawClauses.map((c) => resolveRepairSegment(c, db));
+  const actions = resolved.map((r) => r.parse);
+  const corrections = resolved.flatMap((r) => r.corrections);
+
+  // Propagate shared stock verb (e.g., "20 rice bags, 10 kg sugar came in" or "Sold 2 oil and 5 biscuits")
+  const explicitStockIntent =
+    actions.find((a) => STOCK_WRITE_INTENTS.has(a.intent) && !a.implicit)?.intent || null;
+
+  for (const a of actions) {
+    if ((a.intent === 'unknown' || a.implicit) && (a.productId || a.productName) && a.quantity != null && explicitStockIntent) {
+      a.intent = explicitStockIntent;
+      a.implicit = false;
+      a.confidence = 0.85;
+    }
+  }
+
+  // Propagate customer across compound clauses (e.g., "Divya took 5 biscuit packets and owes 200 rupees")
+  let activeCustomer = null;
+  for (const a of actions) {
+    if (a.customerId || a.customerName) {
+      activeCustomer = { customerId: a.customerId || null, customerName: a.customerName || null };
+    } else if (activeCustomer && (CREDIT_INTENTS.has(a.intent) || a.intent === 'sell_stock')) {
+      a.customerId = activeCustomer.customerId;
+      a.customerName = activeCustomer.customerName;
+    }
+  }
+
+  const valid = actions.filter(
+    (a) => a.intent !== 'unknown' || a.productId || a.customerId || a.customerName
+  );
+  if (valid.length < 2) {
+    if (hasRepair && actions.length) {
+      const { parse, corrections: wholeCorr } = resolveRepairSegment(prepared, db);
+      if (parse.intent !== 'unknown') return { actions: [parse], corrections: wholeCorr };
+    }
+    return null;
+  }
+
+  return { actions: valid, corrections };
 }

@@ -22,7 +22,7 @@ export const INTENT_WORDS = {
   ],
   addPhrases: ['aa gaye', 'aa gaya', 'aa gayi', 'aa gai', 'आ गए', 'आ गये', 'आ गया', 'आ गई', 'came in', 'stock in'],
   sell: [
-    'sold', 'sell', 'sale', 'bech', 'bik', 'amma', 'ammu', 'vitt', 'vith', 'maari', 'maaraata',
+    'sold', 'sell', 'sale', 'deduct', 'subtract', 'minus', 'bech', 'bik', 'amma', 'ammu', 'vitt', 'vith', 'maari', 'maaraata',
     'बेच', 'बिक', 'सेल',
     'అమ్మా', 'అమ్మే', 'అమ్ముడ', 'అమ్మి', 'సేల్',
     'விற்ற', 'வித்த', 'விற்பனை',
@@ -68,11 +68,18 @@ export const INTENT_WORDS = {
   // "gave" verbs: with a known customer + amount and no credit word => payment
   gave: ['diye', 'diya', 'de gaya', 'de gayi', 'icch', 'ichch', 'दिए', 'दिये', 'दिया', 'दे गया', 'दे गई', 'ఇచ్చా', 'ఇచ్చి', 'கொடுத்த', 'ಕೊಟ್ಟ'],
   due: [
-    'baaki', 'baki', 'bakaya', 'baakee', 'due', 'owe', 'balance', 'outstanding', 'paakki', 'baaki',
+    'baaki', 'baki', 'bakaya', 'baakee', 'due', 'owe', 'owes', 'owed', 'balance', 'outstanding', 'paakki', 'baaki',
     'बाकी', 'बाक़ी', 'बकाया',
     'బాకీ',
     'பாக்கி',
     'ಬಾಕಿ',
+  ],
+  undo: [
+    'undo', 'revert', 'rollback', 'pichla hatao', 'hatao', 'hata do', 'mitao',
+    'वापस लो', 'पिछला हटाओ', 'हटाओ', 'हटा दो', 'मिटाओ',
+    'వెనక్కి', 'తీసేయి', 'తీసెయ్యి',
+    'நீக்கு', 'ரத்து செய்',
+    'ತೆಗೆಯಿರಿ', 'ಹಿಂದಕ್ಕೆ',
   ],
 };
 
@@ -127,6 +134,7 @@ export const STOPWORDS = new Set([
   'இன்று', 'உள்ளது', 'நான்', 'ಇವತ್ತು', 'ಇದೆ', 'ನಾನು',
   // verbs and fillers that surround a customer name in khata sentences
   'took', 'take', 'taken', 'give', 'gave', 'given', 'lent', 'borrow', 'borrowed', 'back', 'at', 'with', 'by', 'him', 'her', 'them',
+  'had', 'said', 'told', 'she', 'he', 'me', 'you', 'will', 'would', 'should', 'could', 'didn', 'didnt', 'did',
   'kiye', 'kiya', 'kijiye', 'likho', 'likh', 'likhna', 'likhiye', 'likhdo', 'daalo', 'daal', 'dalo', 'jodo', 'note', 'write', 'put', 'entry',
   'teeskunnadu', 'teeskundi', 'teesukunnadu', 'teesukundi', 'tisukunnadu', 'tisukundi', 'teeskunnaru', 'ichanu', 'ichchanu', 'ichadu', 'ichindi', 'raayi', 'rayi', 'raasko',
   'किए', 'किये', 'किया', 'कीजिए', 'लिखो', 'लिखिए', 'लिख', 'डालो', 'जोडो', 'एंट्री',
@@ -165,6 +173,7 @@ export const NOT_NAMES = new Set([
   'hamara', 'hamari', 'ye', 'yeh', 'woh', 'vo', 'wo', 'iska', 'uska', 'unka', 'he', 'she', 'they', 'someone', 'customer', 'grahak',
   'stock', 'maal', 'saamaan', 'saman', 'samaan', 'cheez', 'paise', 'paisa', 'paisay', 'money', 'cash', 'hisaab', 'hisab', 'khata', 'khaata',
   'udhaar', 'udhar', 'udhaari', 'baaki', 'baki', 'payment', 'order', 'sale', 'credit', 'amount', 'rupaye', 'rupees',
+  'owes', 'owed', 'ohms', 'ohm', 'owns', 'own', 'olds',
   'naam', 'name', 'called', 'नाम', 'పేరు', 'பெயர்', 'ಹೆಸರು',
   'haan', 'han', 'nahi', 'nahin', 'yes', 'no', 'ok', 'okay', 'cancel', 'chhodo', 'rehne', 'ruko', 'wait', 'sorry', 'hello', 'namaste',
   'कुल', 'सब', 'सबका', 'सभी', 'कितना', 'कितने', 'कितनी', 'कौन', 'किसने', 'किसको', 'किसका', 'मैंने', 'मैने', 'हमने', 'उसने', 'उन्होंने',

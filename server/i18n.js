@@ -182,6 +182,27 @@ const T = {
   greeting: {
     en: 'Namaste! What would you like to do?', hi: 'नमस्ते! बोलिए, क्या करना है?', te: 'నమస్కారం! చెప్పండి, ఏం చేయాలి?', ta: 'வணக்கம்! சொல்லுங்கள், என்ன செய்ய வேண்டும்?', kn: 'ನಮಸ್ಕಾರ! ಹೇಳಿ, ಏನು ಮಾಡಬೇಕು?',
   },
+  confirm_batch: {
+    en: 'Save {count} entries: {items}?',
+    hi: '{count} एंट्री सेव कर दूँ: {items}?',
+    te: '{count} ఎంట్రీలు సేవ్ చేయాలా: {items}?',
+    ta: '{count} பதிவுகளை சேமிக்கவா: {items}?',
+    kn: '{count} ನಮೂದುಗಳನ್ನು ಉಳಿಸಲೇ: {items}?',
+  },
+  done_batch: {
+    en: 'Saved {count} entries: {items}.',
+    hi: '{count} एंट्री सेव हो गईं: {items}।',
+    te: '{count} ఎంట్రీలు సేవ్ అయ్యాయి: {items}.',
+    ta: '{count} பதிவுகள் சேமிக்கப்பட்டன: {items}.',
+    kn: '{count} ನಮೂದುಗಳು ಉಳಿಸಲಾಯಿತು: {items}.',
+  },
+  undone_batch: {
+    en: 'Undone {count} entries: {what}.',
+    hi: 'पिछली {count} एंट्री हटा दीं: {what}।',
+    te: 'చివరి {count} ఎంట్రీలు తీసేశాను: {what}.',
+    ta: 'கடைசி {count} பதிவுகளை நீக்கினேன்: {what}.',
+    kn: 'ಕೊನೆಯ {count} ನಮೂದುಗಳನ್ನು ತೆಗೆದೆ: {what}.',
+  },
 };
 
 export function t(lang, key, vars = {}) {

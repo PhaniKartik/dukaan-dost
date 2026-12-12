@@ -47,32 +47,36 @@ Optional settings (copy `.env.example` to `.env`):
 
 | Variable | Purpose |
 |---|---|
-| `ANTHROPIC_API_KEY` | Turns on **AI understanding** with Claude as a fallback for sentences the offline parser can't work out. If it isn't set, Settings shows "Key not set" and everything else works. |
-| `ANTHROPIC_MODEL` | Claude model for the fallback (default `claude-opus-5-5`). |
+| `GEMINI_API_KEY` | Turns on **AI understanding** with Google Gemini as a fallback for sentences the offline parser can't work out (also accepts `GOOGLE_API_KEY`). If it isn't set, Settings shows "Key not set" and everything else works. |
+| `GEMINI_MODEL` | Gemini model for the fallback (default `gemini-2.5-flash`). |
 | `PORT` | Host port (default 3000). |
 
-Without Docker: `npm install && npm start` (Node 20+). Tests: `npm test`.
+Without Docker: `npm install && npm start` (Node 20+; builds the React frontend and starts the server). For hot-reloading UI development, run `npm run dev:server` and `npm run dev` in separate terminals. Tests: `npm test`.
 
 Handy demo links: `/?lang=hi`, `/?lang=te#khata`, `/?lang=en#history`.
 
 ## How it's built
 
 ```
-public/            Mobile-first web app (no build step)
-  app.js           UI, conversation state, confirm/undo flow
+src/               React + Vite mobile-first web app
+  App.jsx          Conversation state, voice flow, confirm/undo, routing
+  components/      Header, StockView, KhataView, HistoryView, SettingsView, VoiceSheet, ManualFormModal, OnboardingModal, TabBar, Toast
   voice.js         Speech recognition, speech synthesis, mic level meter
   strings.js       UI text in 5 languages, examples, yes/no words
+  utils.js         Formatting, storage, i18n helpers, yes/no classifier
+  api.js           JSON API client
+public/            Static PWA assets copied to dist/ (icon.svg, manifest.webmanifest)
 server/            Node.js (no framework), one dependency
   parser.js        Offline multilingual rule parser (intent, entity, number, unit)
   lexicon.js       Keyword stems, units and number words for 5 languages
   engine.js        Follow-ups, confirmations, validation, apply, undo
-  ai.js            Optional Claude fallback (structured JSON output)
+  ai.js            Optional Google Gemini fallback (structured JSON output)
   i18n.js          Spoken replies in 5 languages
   store.js         JSON-file store on a Docker volume (swap for Postgres/Supabase later)
 test/              node:test suite: 41 cases across languages and flows
 ```
 
-**Hybrid understanding:** rules first, because they are instant, free and work offline, and they handle the everyday phrasings. Claude is used only when the rules fail, so AI costs stay small and stay tied to the hard cases.
+**Hybrid understanding:** rules first, because they are instant, free and work offline, and they handle the everyday phrasings. Gemini is used only when the rules fail, so AI costs stay small and stay tied to the hard cases.
 
 ## Third-party dependencies and risks
 
@@ -80,7 +84,7 @@ test/              node:test suite: 41 cases across languages and flows
 |---|---|---|---|
 | Browser Web Speech API (Chrome/Edge, Google/Microsoft speech services) | Speech-to-text | Free; quality in Telugu, Tamil and Kannada varies; needs internet; not available in Firefox | Typing fallback, editable transcript, alternative transcripts; roadmap: Sarvam / AI4Bharat IndicConformer / Bhashini STT |
 | Browser `speechSynthesis` voices | Spoken replies | Free; Telugu, Tamil and Kannada voices missing on many devices | Replies always shown on screen; roadmap: server TTS (Sarvam Bulbul / Bhashini) |
-| Anthropic Claude API (optional) | Fallback understanding | Pay per use, called only for unparsed sentences; network latency of about 2–3 s | Fully optional; rules handle the common phrasings offline |
+| Google Gemini API (optional) | Fallback understanding | Pay per use, called only for unparsed sentences; network latency of about 1–2 s | Fully optional; rules handle the common phrasings offline |
 
 ## Roadmap
 

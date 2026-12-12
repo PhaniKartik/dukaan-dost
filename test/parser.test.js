@@ -7,7 +7,7 @@ import fs from 'node:fs';
 process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'dd-test-'));
 const { parseCommand } = await import('../server/parser.js');
 const { seed } = await import('../server/store.js');
-const { handleCommand, applyAction, undoLast } = await import('../server/engine.js');
+const { handleCommand, applyAction, applyBatch, undoLast } = await import('../server/engine.js');
 
 const db = seed();
 const cases = [
@@ -181,4 +181,143 @@ test('new product is offered for creation', async () => {
 test('alternatives rescue a misheard first transcript', async () => {
   const r = await handleCommand({ text: 'hello there', alternatives: ['5 soap beche'], lang: 'en' }, db);
   assert.equal(r.action?.type, 'stock_sell');
+});
+
+test('compound stock list parses multiple items and batch undo reverses all', async () => {
+  const local = seed();
+  const riceBefore = local.products.find((p) => p.id === 'rice').qty;
+  const sugarBefore = local.products.find((p) => p.id === 'sugar').qty;
+  const oilBefore = local.products.find((p) => p.id === 'oil').qty;
+
+  const r = await handleCommand({ text: '20 rice bags, 10 kg sugar, and 5 oil packets came in', lang: 'en' }, local);
+  assert.equal(r.kind, 'confirm');
+  assert.equal(r.actions.length, 3);
+  assert.deepEqual(r.actions.map((a) => [a.type, a.productId, a.qty]), [
+    ['stock_add', 'rice', 20],
+    ['stock_add', 'sugar', 10],
+    ['stock_add', 'oil', 5],
+  ]);
+
+  const applied = applyBatch(r.actions, 'en', local);
+  assert.equal(applied.ok, true);
+  assert.equal(local.products.find((p) => p.id === 'rice').qty, riceBefore + 20);
+  assert.equal(local.products.find((p) => p.id === 'sugar').qty, sugarBefore + 10);
+  assert.equal(local.products.find((p) => p.id === 'oil').qty, oilBefore + 5);
+
+  const undone = undoLast('en', local);
+  assert.equal(undone.ok, true);
+  assert.equal(local.products.find((p) => p.id === 'rice').qty, riceBefore);
+  assert.equal(local.products.find((p) => p.id === 'sugar').qty, sugarBefore);
+  assert.equal(local.products.find((p) => p.id === 'oil').qty, oilBefore);
+});
+
+test('compound sale + credit in one utterance', async () => {
+  const local = seed();
+  const r = await handleCommand({ text: 'Sold 2 oil packets and 5 biscuits, Lakshmi took 150 udhaar', lang: 'en' }, local);
+  assert.equal(r.kind, 'confirm');
+  assert.equal(r.actions.length, 3);
+  assert.deepEqual(r.actions.map((a) => [a.type, a.productId || a.customerId, a.qty ?? a.amount]), [
+    ['stock_sell', 'oil', 2],
+    ['stock_sell', 'biscuit', 5],
+    ['credit_give', 'lakshmi', 150],
+  ]);
+});
+
+test('mid-sentence self-correction resolves offline with correction summary', async () => {
+  const r1 = await handleCommand({ text: '10 sugar, nahi, 15 sugar aaya', lang: 'en' }, seed());
+  assert.equal(r1.kind, 'confirm');
+  assert.equal(r1.action.type, 'stock_add');
+  assert.equal(r1.action.productId, 'sugar');
+  assert.equal(r1.action.qty, 15);
+  assert.ok(r1.corrections.length > 0);
+
+  const r2 = await handleCommand({ text: 'Ramesh took 300 udhaar, wait no, Suresh', lang: 'en' }, seed());
+  assert.equal(r2.kind, 'confirm');
+  assert.equal(r2.action.type, 'credit_give');
+  assert.equal(r2.action.customerId, 'suresh');
+  assert.equal(r2.action.amount, 300);
+  assert.ok(r2.corrections.some((c) => c.includes('Ramesh') && c.includes('Suresh')));
+});
+
+test('spoken undo intent returns undo kind', async () => {
+  const r1 = await handleCommand({ text: 'undo', lang: 'en' }, db);
+  assert.equal(r1.kind, 'undo');
+  const r2 = await handleCommand({ text: 'pichla hatao', lang: 'hi' }, db);
+  assert.equal(r2.kind, 'undo');
+});
+
+test('AI fallback handles complex self-corrected compound speech', async () => {
+  const mockAi = async () => ({
+    actions: [
+      { intent: 'sell_stock', text: 'x', productId: 'sugar', productName: null, quantity: 3, unit: 'kg', customerId: null, customerName: null, amount: null, confidence: 0.8, source: 'ai' },
+      { intent: 'credit_give', text: 'x', productId: null, productName: null, quantity: null, unit: null, customerId: 'suresh', customerName: null, amount: 200, confidence: 0.8, source: 'ai' },
+    ],
+    corrections: ['2kg -> 3kg', 'Ramesh -> Suresh'],
+  });
+  const r = await handleCommand(
+    { text: 'Ramesh took 2kg sugar wait no 3kg sugar sorry Suresh add 200', lang: 'en' },
+    seed(),
+    { aiParse: mockAi }
+  );
+  assert.equal(r.kind, 'confirm');
+  assert.equal(r.actions.length, 2);
+  assert.deepEqual(r.corrections, ['2kg -> 3kg', 'Ramesh -> Suresh']);
+  assert.equal(r.risky, true);
+});
+
+test('customer-took-items + owes compounds and links who took what', async () => {
+  const local = seed();
+  const biscuitBefore = local.products.find((p) => p.id === 'biscuit').qty;
+  const r = await handleCommand({ text: 'Divya took 5 biscuit packets and owes 200 rupees', lang: 'en' }, local);
+  assert.equal(r.kind, 'confirm');
+  assert.equal(r.actions.length, 2);
+  assert.deepEqual(r.actions[0], {
+    type: 'stock_sell',
+    productId: 'biscuit',
+    qty: 5,
+    customerId: null,
+    customerName: 'Divya',
+    text: 'Divya took 5 biscuit packets',
+    source: 'rules',
+  });
+  assert.equal(r.actions[1].type, 'credit_give');
+  assert.equal(r.actions[1].customerName, 'Divya');
+  assert.equal(r.actions[1].amount, 200);
+
+  const applied = applyBatch(r.actions, 'en', local);
+  assert.equal(applied.ok, true);
+  assert.equal(local.products.find((p) => p.id === 'biscuit').qty, biscuitBefore - 5);
+  const divya = local.customers.find((c) => c.name === 'Divya');
+  assert.equal(divya.balance, 200);
+  // stock_sell tx should be linked to the newly created Divya customerId
+  assert.equal(applied.txs[0].customerId, divya.id);
+
+  // Undo should restore biscuit stock and remove Divya cleanly
+  const undone = undoLast('en', local);
+  assert.equal(undone.ok, true);
+  assert.equal(local.products.find((p) => p.id === 'biscuit').qty, biscuitBefore);
+  assert.equal(local.customers.find((c) => c.name === 'Divya'), undefined);
+});
+
+test('customer has bought + misheard owes/ohms Rs 200 compounds correctly', async () => {
+  const local = seed();
+  const r1 = await handleCommand({ text: 'Divya has bought 5 biscuit packets and ohms Rs 200', lang: 'en' }, local);
+  assert.equal(r1.kind, 'confirm');
+  assert.equal(r1.actions.length, 2);
+  assert.equal(r1.actions[0].type, 'stock_sell');
+  assert.equal(r1.actions[0].productId, 'biscuit');
+  assert.equal(r1.actions[0].qty, 5);
+  assert.equal(r1.actions[0].customerName, 'Divya');
+  assert.equal(r1.actions[1].type, 'credit_give');
+  assert.equal(r1.actions[1].customerName, 'Divya');
+  assert.equal(r1.actions[1].amount, 200);
+
+  const r2 = await handleCommand({ text: 'no I said Divya has bought 5 biscuit packets and she owes Rs 200 to me', lang: 'en' }, local);
+  assert.equal(r2.kind, 'confirm');
+  assert.equal(r2.actions.length, 2);
+  assert.equal(r2.actions[0].type, 'stock_sell');
+  assert.equal(r2.actions[0].customerName, 'Divya');
+  assert.equal(r2.actions[1].type, 'credit_give');
+  assert.equal(r2.actions[1].customerName, 'Divya');
+  assert.equal(r2.actions[1].amount, 200);
 });

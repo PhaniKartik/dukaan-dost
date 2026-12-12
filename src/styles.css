@@ -28,8 +28,7 @@ button { cursor: pointer; }
 .chip { border: 1.5px solid var(--green); background: var(--card); color: var(--green); border-radius: 999px; padding: 8px 16px; font-weight: 700; min-height: 44px; }
 
 main { padding: 16px; }
-.view { display: none; }
-.view.active { display: block; }
+.view { display: block; }
 h2 { font-size: 1.1rem; margin: 0 0 10px; }
 h3 { font-size: 1rem; margin: 14px 0 6px; }
 
@@ -59,6 +58,7 @@ h3 { font-size: 1rem; margin: 14px 0 6px; }
 .item { background: var(--card); border-radius: var(--radius); padding: 14px 16px; box-shadow: var(--shadow); display: flex; align-items: center; gap: 12px; transition: background 0.6s; }
 .item.flash { background: #d8f0e2; }
 .item-main { flex: 1; min-width: 0; }
+.item-main.clickable { cursor: pointer; }
 .item-name { font-weight: 700; font-size: 1.05rem; }
 .item-sub { font-size: 0.8rem; color: var(--muted); }
 .item-qty { text-align: right; }
@@ -74,6 +74,8 @@ h3 { font-size: 1rem; margin: 14px 0 6px; }
 .tx .item { padding: 12px 14px; }
 .tx-time { font-size: 0.75rem; color: var(--muted); min-width: 54px; }
 .tx-said { font-size: 0.8rem; color: var(--muted); font-style: italic; overflow-wrap: anywhere; }
+.tx-person { font-size: 0.85rem; font-weight: 600; color: var(--green); }
+.khata-items { font-size: 0.78rem; color: var(--green); font-weight: 600; margin-top: 3px; overflow-wrap: anywhere; }
 .tx-ic { width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; background: var(--green-soft); color: var(--green); font-weight: 800; flex-shrink: 0; }
 .tx-ic.out { background: var(--amber-soft); color: var(--amber); }
 
@@ -106,8 +108,11 @@ h3 { font-size: 1rem; margin: 14px 0 6px; }
 .sheet-panel { position: relative; width: 100%; max-width: 720px; max-height: 92vh; overflow-y: auto; background: var(--bg); border-radius: 26px 26px 0 0; padding: 22px 18px calc(18px + env(safe-area-inset-bottom)); animation: up 0.22s ease-out; }
 @keyframes up { from { transform: translateY(40px); opacity: 0; } }
 .sheet-close { position: absolute; right: 12px; top: 12px; border: none; background: var(--card); border-radius: 50%; width: 44px; height: 44px; font-size: 1.1rem; box-shadow: var(--shadow); }
+.sheet-top { display: flex; align-items: center; justify-content: space-between; padding-right: 52px; margin-bottom: 6px; }
+.counter-pill { border: 1.5px solid var(--line); background: var(--card); color: var(--muted); border-radius: 999px; padding: 6px 14px; font-size: 0.85rem; font-weight: 700; min-height: 38px; display: inline-flex; align-items: center; gap: 6px; }
+.counter-pill.on { border-color: var(--green); background: var(--green-soft); color: var(--green); }
 
-.convo { display: flex; flex-direction: column; gap: 8px; margin: 26px 0 12px; max-height: 34vh; overflow-y: auto; }
+.convo { display: flex; flex-direction: column; gap: 8px; margin: 12px 0; max-height: 34vh; overflow-y: auto; }
 .bubble { max-width: 86%; padding: 10px 14px; border-radius: 18px; line-height: 1.35; overflow-wrap: anywhere; }
 .bubble.user { align-self: flex-end; background: var(--green); color: #fff; border-bottom-right-radius: 6px; }
 .bubble.bot { align-self: flex-start; background: var(--card); box-shadow: var(--shadow); border-bottom-left-radius: 6px; }
@@ -129,6 +134,9 @@ h3 { font-size: 1rem; margin: 14px 0 6px; }
 .transcript textarea { width: 100%; border: 2px solid var(--green-2); border-radius: 14px; padding: 12px; background: #fff; resize: vertical; font-size: 1.05rem; }
 .confirm { text-align: center; }
 .warn-text { color: var(--amber); font-weight: 600; margin: 0 0 6px; }
+.correction-banner { background: var(--amber-soft); color: var(--amber); border-radius: 12px; padding: 8px 12px; font-size: 0.85rem; font-weight: 600; margin: 0 auto 10px; max-width: 96%; text-align: left; }
+.batch-list { list-style: none; padding: 0; margin: 0 0 10px; display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; }
+.batch-list li { background: var(--card); border: 1.5px solid var(--green-soft); color: var(--green); border-radius: 12px; padding: 6px 12px; font-size: 0.9rem; font-weight: 700; box-shadow: var(--shadow); }
 .chips { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin: 14px 0 6px; }
 .chips button { border: 1px solid var(--line); background: var(--card); border-radius: 999px; padding: 8px 12px; font-size: 0.85rem; min-height: 40px; }
 .sheet-foot { display: flex; justify-content: space-between; align-items: center; margin-top: 8px; }

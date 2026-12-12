@@ -1,17 +1,27 @@
-// Dukaan Dost HTTP server: JSON API + static web app. No framework needed.
+// Dukaan Dost HTTP server: JSON API + built React web app.
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { load, reset, save } from './store.js';
-import { handleCommand, applyAction, undoLast, isLow, suggestQty } from './engine.js';
+import { handleCommand, applyAction, applyBatch, undoLast, isLow, suggestQty } from './engine.js';
 import { aiEnabled, aiParse } from './ai.js';
 import { t } from './i18n.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const PUBLIC = path.join(here, '..', 'public');
+const DIST = path.join(here, '..', 'dist');
 const PORT = Number(process.env.PORT || 3000);
-const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.json': 'application/json', '.png': 'image/png', '.webmanifest': 'application/manifest+json' };
+const MIME = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.json': 'application/json',
+  '.png': 'image/png',
+  '.ico': 'image/x-icon',
+  '.woff2': 'font/woff2',
+  '.webmanifest': 'application/manifest+json',
+};
 
 const send = (res, code, body) => {
   res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
@@ -46,7 +56,10 @@ const routes = {
   },
   'POST /api/apply': (body) => {
     const db = load();
-    const r = applyAction(body.action || {}, body.lang || 'en', db);
+    const lang = body.lang || 'en';
+    const r = Array.isArray(body.actions) && body.actions.length
+      ? applyBatch(body.actions, lang, db)
+      : applyAction(body.action || {}, lang, db);
     return { ...r, state: state(db) };
   },
   'POST /api/undo': (body) => {
@@ -80,12 +93,22 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, out);
     }
     if (url.pathname.startsWith('/api/')) return send(res, 404, { error: 'Not found' });
-    // static files
+    // static files from Vite build output
     const rel = url.pathname === '/' ? 'index.html' : decodeURIComponent(url.pathname).replace(/^\/+/, '');
-    const file = path.normalize(path.join(PUBLIC, rel));
-    if (!file.startsWith(PUBLIC)) return send(res, 403, { error: 'Forbidden' });
+    const file = path.normalize(path.join(DIST, rel));
+    if (!file.startsWith(DIST)) return send(res, 403, { error: 'Forbidden' });
     fs.readFile(file, (e, buf) => {
       if (e) {
+        if (!path.extname(rel)) {
+          return fs.readFile(path.join(DIST, 'index.html'), (e2, html) => {
+            if (e2) {
+              res.writeHead(404, { 'Content-Type': 'text/plain' });
+              return res.end('Not found (run "npm run build" first)');
+            }
+            res.writeHead(200, { 'Content-Type': MIME['.html'] });
+            res.end(html);
+          });
+        }
         res.writeHead(404, { 'Content-Type': 'text/plain' });
         return res.end('Not found');
       }

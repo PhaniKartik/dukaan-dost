@@ -1,7 +1,7 @@
 // Turns a parsed command into a reply: an answer, a follow-up question,
 // a confirmation card, or an error. Writes happen only in applyAction(),
 // after the shopkeeper confirms, so unclear speech never changes stock.
-import { parseCommand, parseName } from './parser.js';
+import { parseCommand, parseName, parseBatchOffline, hasCompoundOrRepairCue } from './parser.js';
 import { t, unitLabel, localName } from './i18n.js';
 import { save } from './store.js';
 
@@ -42,31 +42,157 @@ function mergeContext(parse, ctx, db) {
 const ask = (message, context, choices) => ({ kind: 'ask', message, context, choices });
 const err = (message) => ({ kind: 'error', message });
 
+function describeAction(action, db, lang) {
+  const p = db.products.find((x) => x.id === action.productId);
+  const c = db.customers.find((x) => x.id === action.customerId);
+  const pName = p ? localName(p, lang) : action.name || action.productId || '';
+  const uLabel = p ? unitLabel(p.unit, lang) : unitLabel(action.unit || 'piece', lang);
+  const cName = c ? c.name : action.customerName || '';
+  switch (action.type) {
+    case 'stock_add': return `${pName} +${fmt(action.qty)} ${uLabel}`;
+    case 'stock_sell': return `${pName} −${fmt(action.qty)} ${uLabel}${cName ? ` (${cName})` : ''}`;
+    case 'stock_set': return `${pName} = ${fmt(action.qty)} ${uLabel}`;
+    case 'product_create': return `+ ${pName} (${fmt(action.qty)} ${uLabel})`;
+    case 'restock': return `🛒 ${pName} +${fmt(action.qty)} ${uLabel}`;
+    case 'credit_give': return `${cName} +₹${money(action.amount)}`;
+    case 'credit_pay': return `${cName} −₹${money(action.amount)}`;
+    default: return action.type;
+  }
+}
+
+function normalizeAiResult(ai, text) {
+  if (!ai) return null;
+  if (Array.isArray(ai.actions)) {
+    const valid = ai.actions.filter((a) => a && a.intent !== 'unknown');
+    if (!valid.length) return null;
+    return { actions: valid, corrections: ai.corrections || [] };
+  }
+  if (ai.intent && ai.intent !== 'unknown') {
+    return { actions: [{ ...ai, text }], corrections: [] };
+  }
+  return null;
+}
+
+function resolveBatch(parses, db, lang, corrections = []) {
+  if (parses.length === 1) {
+    const res = resolve(parses[0], db, lang);
+    if (corrections.length) {
+      res.corrections = corrections;
+      if (res.kind === 'confirm') res.risky = true;
+    }
+    res.parse = parses[0];
+    return res;
+  }
+
+  const actions = [];
+  const warnings = [];
+  const summary = [];
+  let risky = corrections.length > 0;
+  let view = null;
+  let highlight = null;
+
+  // Track cumulative stock/credit changes across items in the same batch
+  const simQty = new Map(db.products.map((p) => [p.id, p.qty]));
+  const simBal = new Map(db.customers.map((c) => [c.id, c.balance]));
+
+  for (const p of parses) {
+    const r = resolve(p, db, lang);
+    if (r.kind === 'error') return r;
+    if (r.kind === 'ask') return r;
+    if (r.kind !== 'confirm' || !r.action) return r;
+
+    const a = r.action;
+    if (a.type === 'stock_sell' && a.productId) {
+      const avail = simQty.get(a.productId) ?? 0;
+      if (a.qty > avail) {
+        const prod = db.products.find((x) => x.id === a.productId);
+        return err(t(lang, 'not_enough', {
+          product: localName(prod, lang),
+          qty: fmt(avail),
+          unit: unitLabel(prod.unit, lang),
+          req: fmt(a.qty),
+        }));
+      }
+      simQty.set(a.productId, avail - a.qty);
+    } else if (a.type === 'stock_add' && a.productId) {
+      simQty.set(a.productId, (simQty.get(a.productId) ?? 0) + a.qty);
+    } else if (a.type === 'credit_pay' && a.customerId) {
+      const due = simBal.get(a.customerId) ?? 0;
+      if (a.amount > due) {
+        const cust = db.customers.find((x) => x.id === a.customerId);
+        return err(t(lang, 'overpay', { customer: cust.name, balance: money(due) }));
+      }
+      simBal.set(a.customerId, due - a.amount);
+    } else if (a.type === 'credit_give' && a.customerId) {
+      simBal.set(a.customerId, (simBal.get(a.customerId) ?? 0) + a.amount);
+    }
+
+    actions.push(a);
+    summary.push(describeAction(a, db, lang));
+    if (r.warning) warnings.push(r.warning);
+    if (r.risky) risky = true;
+    if (r.view) view = r.view;
+    if (!highlight && r.highlight) highlight = r.highlight;
+  }
+
+  return {
+    kind: 'confirm',
+    message: t(lang, 'confirm_batch', { count: actions.length, items: summary.join(', ') }),
+    warning: warnings.length ? warnings.join(' ') : null,
+    risky,
+    view,
+    highlight,
+    actions,
+    action: actions[0],
+    batchSummary: summary,
+    corrections,
+    parse: parses[0],
+  };
+}
+
 export async function handleCommand(input, db, { aiParse } = {}) {
   const lang = input.lang || 'en';
-  let parse;
   if (input.structured) {
-    parse = { quantity: null, unit: null, productId: null, productName: null, customerId: null, customerName: null, amount: null, ...input.structured, source: 'manual', confidence: 1 };
-  } else {
-    const candidates = [input.text, ...(input.alternatives || [])].filter((s) => s && s.trim());
-    parse = null;
-    for (const c of candidates) {
-      const p = mergeContext(parseCommand(c, db), input.context, db);
-      if (!parse) parse = p;
-      if (p.intent !== 'unknown') { parse = p; break; }
-    }
-    if (!parse) return err(t(lang, 'not_understood'));
-    const weak = parse.intent === 'unknown' || parse.confidence < 0.6
-      || (['add_stock', 'sell_stock', 'set_stock', 'restock', 'check_stock'].includes(parse.intent) && !parse.productId && !parse.productName);
-    if (weak && aiParse) {
-      try {
-        const ai = await aiParse(input.text, db, lang);
-        if (ai && ai.intent !== 'unknown') parse = mergeContext({ ...ai, text: input.text }, input.context, db);
-      } catch (e) {
-        console.warn('[ai] falling back to rules:', e.message);
+    const parse = { quantity: null, unit: null, productId: null, productName: null, customerId: null, customerName: null, amount: null, ...input.structured, source: 'manual', confidence: 1 };
+    const res = resolve(parse, db, lang);
+    res.parse = parse;
+    return res;
+  }
+
+  const candidates = [input.text, ...(input.alternatives || [])].filter((s) => s && s.trim());
+  const isCompoundOrRepair = !input.context && hasCompoundOrRepairCue(input.text);
+  let offlineBatch = isCompoundOrRepair ? parseBatchOffline(input.text, db) : null;
+
+  let parse = null;
+  for (const c of candidates) {
+    const p = mergeContext(parseCommand(c, db), input.context, db);
+    if (!parse) parse = p;
+    if (p.intent !== 'unknown') { parse = p; break; }
+  }
+
+  if (!parse && !offlineBatch) return err(t(lang, 'not_understood'));
+
+  const weak = !parse || parse.intent === 'unknown' || parse.confidence < 0.6
+    || (['add_stock', 'sell_stock', 'set_stock', 'restock', 'check_stock'].includes(parse.intent) && !parse.productId && !parse.productName);
+
+  if ((weak || isCompoundOrRepair) && aiParse) {
+    try {
+      const ai = normalizeAiResult(await aiParse(input.text, db, lang), input.text);
+      if (ai) {
+        if (ai.actions.length > 1 || ai.corrections.length > 0) {
+          return resolveBatch(ai.actions, db, lang, ai.corrections);
+        }
+        parse = mergeContext(ai.actions[0], input.context, db);
       }
+    } catch (e) {
+      console.warn('[ai] falling back to rules:', e.message);
     }
   }
+
+  if (offlineBatch && offlineBatch.actions.length) {
+    return resolveBatch(offlineBatch.actions, db, lang, offlineBatch.corrections);
+  }
+
   const res = resolve(parse, db, lang);
   res.parse = parse;
   return res;
@@ -115,10 +241,15 @@ export function resolve(parse, db, lang) {
         set_stock: ['stock_set', 'confirm_set'], restock: ['restock', 'confirm_restock'],
       };
       const [type, key] = map[parse.intent];
+      const action = { type, productId: product.id, qty: q, text: parse.text, source: parse.source };
+      if (type === 'stock_sell' && (customer || parse.customerName)) {
+        action.customerId = customer?.id || null;
+        action.customerName = customer ? null : parse.customerName;
+      }
       return {
         kind: 'confirm', message: t(lang, key, { ...vars, before: `${fmt(product.qty)} ${uLabel}` }), warning,
         risky: risky || type === 'stock_set', highlight: product.id,
-        action: { type, productId: product.id, qty: q, text: parse.text, source: parse.source },
+        action,
       };
     }
     case 'credit_give': case 'credit_payment': {
@@ -148,6 +279,9 @@ export function resolve(parse, db, lang) {
       const total = owing.reduce((s, c) => s + c.balance, 0);
       return { kind: 'info', message: t(lang, 'due_total', { total: money(total), count: owing.length, top: `${owing[0].name} ₹${money(owing[0].balance)}` }), view: 'khata' };
     }
+    case 'undo': {
+      return { kind: 'undo' };
+    }
     default: {
       if (product && qty != null) {
         return ask(t(lang, 'ask_intent', { qty: fmt(qty), product: pName }), { ...base, ask: 'intent' }, [
@@ -167,8 +301,9 @@ function slug(name, db) {
   return id;
 }
 
-export function applyAction(action, lang, db) {
+export function applyAction(action, lang, db, { skipSave = false, batchId = null } = {}) {
   const tx = { id: uid('t'), ts: Date.now(), type: action.type, text: action.text || '', source: action.source || 'voice' };
+  if (batchId) tx.batchId = batchId;
   let message;
   const product = db.products.find((p) => p.id === action.productId);
   const q = Number(action.qty);
@@ -184,6 +319,10 @@ export function applyAction(action, lang, db) {
       after = Math.round(after * 1000) / 1000;
       product.qty = after;
       Object.assign(tx, { productId: product.id, qty: q, before, after });
+      if (action.type === 'stock_sell') {
+        if (action.customerId) tx.customerId = action.customerId;
+        if (action.customerName) tx.customerName = action.customerName;
+      }
       message = t(lang, 'done_stock', { product: localName(product, lang), after: fmt(after), unit: unitLabel(product.unit, lang) });
       if (action.type === 'stock_sell' && isLow(product)) message += t(lang, 'low_warn', { product: localName(product, lang) });
       break;
@@ -229,31 +368,93 @@ export function applyAction(action, lang, db) {
       throw new Error(`Unknown action ${action.type}`);
   }
   db.transactions.push(tx);
-  save(db);
+  if (!skipSave) save(db);
   return { ok: true, message, tx };
+}
+
+export function applyBatch(actions, lang, db) {
+  if (!Array.isArray(actions) || !actions.length) throw new Error('No actions provided');
+  if (actions.length === 1) return applyAction(actions[0], lang, db);
+
+  // Pre-validate cumulative stock/credit constraints so partial failure never mutates db
+  const simQty = new Map(db.products.map((p) => [p.id, p.qty]));
+  const simBal = new Map(db.customers.map((c) => [c.id, c.balance]));
+  for (const a of actions) {
+    if (a.type === 'stock_sell' && a.productId) {
+      const avail = simQty.get(a.productId) ?? 0;
+      if (a.qty > avail) {
+        const prod = db.products.find((x) => x.id === a.productId);
+        return { ok: false, message: t(lang, 'not_enough', { product: localName(prod, lang), qty: fmt(avail), unit: unitLabel(prod.unit, lang), req: fmt(a.qty) }) };
+      }
+      simQty.set(a.productId, avail - a.qty);
+    } else if (a.type === 'stock_add' && a.productId) {
+      simQty.set(a.productId, (simQty.get(a.productId) ?? 0) + a.qty);
+    } else if (a.type === 'credit_pay' && a.customerId) {
+      const due = simBal.get(a.customerId) ?? 0;
+      simBal.set(a.customerId, Math.max(0, due - Number(a.amount)));
+    } else if (a.type === 'credit_give' && a.customerId) {
+      simBal.set(a.customerId, (simBal.get(a.customerId) ?? 0) + Number(a.amount));
+    }
+  }
+
+  const batchId = uid('b');
+  const results = actions.map((a) => applyAction(a, lang, db, { skipSave: true, batchId }));
+  // Link any stock_sell transactions in this batch to customers created or matched in the same batch
+  for (const r of results) {
+    if (r.tx?.customerName && !r.tx.customerId) {
+      const target = String(r.tx.customerName).toLowerCase();
+      const matched = db.customers.find((c) => c.name.toLowerCase() === target);
+      if (matched) r.tx.customerId = matched.id;
+    }
+  }
+  save(db);
+  const items = results.map((r) => describeTx(r.tx, db, lang));
+  return {
+    ok: true,
+    message: t(lang, 'done_batch', { count: results.length, items: items.join(', ') }),
+    tx: results[0]?.tx,
+    txs: results.map((r) => r.tx),
+  };
 }
 
 export function describeTx(tx, db, lang) {
   const p = db.products.find((x) => x.id === tx.productId);
   const c = db.customers.find((x) => x.id === tx.customerId);
   const sign = { stock_add: '+', stock_sell: '−', stock_set: '=', product_create: '+', restock: '🛒 ', credit_give: '+₹', credit_pay: '−₹' }[tx.type] || '';
-  if (c) return `${c.name} ${sign}${money(tx.amount)}`;
-  return `${p ? localName(p, lang) : tx.productId} ${sign}${fmt(tx.qty)} ${p ? unitLabel(p.unit, lang) : ''}`.trim();
+  if (tx.type.startsWith('credit_') && c) return `${c.name} ${sign}${money(tx.amount)}`;
+  const who = c ? c.name : tx.customerName || '';
+  const base = `${p ? localName(p, lang) : tx.productId} ${sign}${fmt(tx.qty)} ${p ? unitLabel(p.unit, lang) : ''}`.trim();
+  return who ? `${base} (${who})` : base;
 }
 
-export function undoLast(lang, db) {
-  const tx = db.transactions[db.transactions.length - 1];
-  if (!tx) return { ok: false, message: t(lang, 'nothing_undo') };
-  const what = describeTx(tx, db, lang);
+function revertOneTx(tx, db) {
   const p = db.products.find((x) => x.id === tx.productId);
   const c = db.customers.find((x) => x.id === tx.customerId);
   if (tx.type === 'product_create') db.products = db.products.filter((x) => x.id !== tx.productId);
   else if (tx.type === 'restock') db.orders = db.orders.filter((o) => o.id !== tx.orderId);
   else if (p && tx.before !== undefined) p.qty = tx.before;
-  if (c) {
+  if (tx.type.startsWith('credit_') && c) {
     if (tx.createdCustomer) db.customers = db.customers.filter((x) => x.id !== c.id);
     else c.balance = tx.before;
   }
+}
+
+export function undoLast(lang, db) {
+  const last = db.transactions[db.transactions.length - 1];
+  if (!last) return { ok: false, message: t(lang, 'nothing_undo') };
+  if (last.batchId) {
+    const bid = last.batchId;
+    const undone = [];
+    while (db.transactions.length && db.transactions[db.transactions.length - 1].batchId === bid) {
+      const tx = db.transactions.pop();
+      undone.unshift(describeTx(tx, db, lang));
+      revertOneTx(tx, db);
+    }
+    save(db);
+    return { ok: true, message: t(lang, 'undone_batch', { count: undone.length, what: undone.join(', ') }) };
+  }
+  const what = describeTx(last, db, lang);
+  revertOneTx(last, db);
   db.transactions.pop();
   save(db);
   return { ok: true, message: t(lang, 'undone', { what }) };
