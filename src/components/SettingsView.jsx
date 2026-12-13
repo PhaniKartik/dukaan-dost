@@ -23,9 +23,8 @@ export default function SettingsView({
 
   const voice = voiceFor(speechLang);
   const examples = EXAMPLES[code] || EXAMPLES.en;
-  const sarvamReady = Boolean(data?.sarvam);
-  const sttReady = (sarvamReady && mediaRecSupported) || srSupported;
-  const ttsReady = sarvamReady || Boolean(voice);
+  const wisprReady = Boolean(data?.wispr);
+  const sttReady = (wisprReady && mediaRecSupported) || srSupported;
   const aiReady = Boolean(data?.ai);
 
   const handleReset = () => {
@@ -107,8 +106,8 @@ export default function SettingsView({
             <span>{tr('speech_input')}</span>
             <b>
               <span className={sttReady ? 'ok' : 'bad'}>
-                {sarvamReady && mediaRecSupported
-                  ? `Sarvam AI (${speechLang})`
+                {wisprReady && mediaRecSupported
+                  ? `Wispr Flow (${speechLang})`
                   : srSupported
                     ? `${tr('available')} (${speechLang})`
                     : tr('unavailable')}
@@ -118,14 +117,8 @@ export default function SettingsView({
           <li>
             <span>{tr('speech_output')}</span>
             <b>
-              <span className={ttsReady ? 'ok' : 'bad'}>
-                {sarvamReady
-                  ? `Sarvam Bulbul (${speechLang})`
-                  : voice
-                    ? voice.name
-                    : ttsSupported
-                      ? tr('no_voice')
-                      : tr('unavailable')}
+              <span className={voice ? 'ok' : 'bad'}>
+                {voice ? voice.name : ttsSupported ? tr('no_voice') : tr('unavailable')}
               </span>
             </b>
           </li>
@@ -133,7 +126,7 @@ export default function SettingsView({
             <span>{tr('ai_parser')}</span>
             <b>
               <span className={aiReady ? 'ok' : 'bad'}>
-                {aiReady ? `${tr('ai_on')} (${data.aiProvider || 'AI'})` : tr('ai_off')}
+                {aiReady ? `${tr('ai_on')} (${data.aiProvider || 'Gemini'})` : tr('ai_off')}
               </span>
             </b>
           </li>

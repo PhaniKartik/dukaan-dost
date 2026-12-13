@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { load, reset, save } from './store.js';
 import { handleCommand, applyAction, applyBatch, undoLast, isLow, suggestQty } from './engine.js';
 import { aiEnabled, aiParse, aiProviderLabel, geminiEnabled } from './ai.js';
-import { sarvamEnabled, sarvamStt, sarvamTts } from './sarvam.js';
+import { wisprEnabled, wisprStt } from './wispr.js';
 import { t } from './i18n.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -63,7 +63,7 @@ function state(db) {
     transactions: db.transactions.slice(-200).reverse(),
     orders: db.orders,
     ai: aiEnabled,
-    sarvam: sarvamEnabled,
+    wispr: wisprEnabled,
     gemini: geminiEnabled,
     aiProvider: aiProviderLabel,
   };
@@ -74,10 +74,7 @@ const routes = {
   'GET /api/state': () => state(load()),
   'POST /api/command': async (body) => {
     const db = load();
-    return handleCommand(body, db, { aiParse: aiEnabled ? aiParse : null, aiFirst: aiEnabled });
-  },
-  'POST /api/tts': async (body) => {
-    return sarvamTts(body.text, body.lang);
+    return handleCommand(body, db, { aiParse: aiEnabled ? aiParse : null });
   },
   'POST /api/apply': (body) => {
     const db = load();
@@ -113,8 +110,8 @@ const server = http.createServer(async (req, res) => {
   try {
     if (key === 'POST /api/stt') {
       const buf = await readRawBody(req);
-      const out = await sarvamStt(buf, req.headers['content-type'], url.searchParams.get('lang') || 'en-IN');
-      return send(res, 200, { text: out.transcript, languageCode: out.languageCode });
+      const out = await wisprStt(buf, url.searchParams.get('lang') || 'en-IN', load());
+      return send(res, 200, { text: out.text, detectedLanguage: out.detectedLanguage });
     }
     if (routes[key]) {
       const body = req.method === 'POST' ? await readBody(req) : {};
@@ -152,5 +149,5 @@ const server = http.createServer(async (req, res) => {
 });
 
 server.listen(PORT, () => {
-  console.log(`Dukaan Dost running on http://localhost:${PORT}  (AI: ${aiEnabled ? `${aiProviderLabel} primary + offline backup` : 'off - key not set, using offline parser'} | Sarvam STT/TTS: ${sarvamEnabled ? 'on' : 'off'})`);
+  console.log(`Dukaan Dost running on http://localhost:${PORT}  (Wispr STT: ${wisprEnabled ? 'on' : 'off - Web Speech backup'} | NLU: ${aiEnabled ? `Hybrid (Offline high-confidence + ${aiProviderLabel} fallback)` : 'Offline rules'})`);
 });

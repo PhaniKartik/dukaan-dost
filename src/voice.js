@@ -1,7 +1,7 @@
 // Browser voice I/O:
-// - Primary (when SARVAM_API_KEY is configured): Sarvam AI STT (saaras:v4) via MediaRecorder + VAD,
-//   and Sarvam AI TTS (bulbul:v3) via /api/tts.
-// - Backup (offline / no Sarvam key / fallback): Web Speech API + browser speechSynthesis.
+// - Primary STT (when WISPR_API_KEY is configured): Wispr Flow API via 16kHz mono PCM WAV + VAD.
+// - Backup STT (offline / no Wispr key / fallback): Web Speech API.
+// - TTS: browser speechSynthesis.
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 export const srSupported = Boolean(SR);
 export const mediaRecSupported = Boolean(navigator.mediaDevices?.getUserMedia && window.MediaRecorder);
@@ -31,14 +31,59 @@ let silenceTimer = null;
 let aborted = false;
 let finishActive = null;
 let cancelActive = null;
-let currentAudio = null;
 
 function pickMimeType() {
   const candidates = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus'];
   return candidates.find((t) => MediaRecorder.isTypeSupported?.(t)) || '';
 }
 
-function listenWithSarvam(speechLang, { onInterim, onLevel, onProcessing, silenceMs = 1800 } = {}) {
+function encodeWav16kMono(samples) {
+  const sampleRate = 16000;
+  const buf = new ArrayBuffer(44 + samples.length * 2);
+  const view = new DataView(buf);
+  const writeStr = (offset, str) => {
+    for (let i = 0; i < str.length; i++) view.setUint8(offset + i, str.charCodeAt(i));
+  };
+  writeStr(0, 'RIFF');
+  view.setUint32(4, 36 + samples.length * 2, true);
+  writeStr(8, 'WAVE');
+  writeStr(12, 'fmt ');
+  view.setUint32(16, 16, true); // PCM chunk size
+  view.setUint16(20, 1, true); // PCM format
+  view.setUint16(22, 1, true); // mono
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  writeStr(36, 'data');
+  view.setUint32(40, samples.length * 2, true);
+  let offset = 44;
+  for (let i = 0; i < samples.length; i++, offset += 2) {
+    const s = Math.max(-1, Math.min(1, samples[i]));
+    view.setInt16(offset, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+  }
+  return new Blob([buf], { type: 'audio/wav' });
+}
+
+async function blobToWav16kMono(blob) {
+  const Ctx = window.AudioContext || window.webkitAudioContext;
+  const ctx = new Ctx();
+  try {
+    const decoded = await ctx.decodeAudioData(await blob.arrayBuffer());
+    const targetLen = Math.max(1, Math.ceil(decoded.duration * 16000));
+    const offline = new OfflineAudioContext(1, targetLen, 16000);
+    const src = offline.createBufferSource();
+    src.buffer = decoded;
+    src.connect(offline.destination);
+    src.start(0);
+    const rendered = await offline.startRendering();
+    return encodeWav16kMono(rendered.getChannelData(0));
+  } finally {
+    ctx.close().catch(() => {});
+  }
+}
+
+function listenWithWispr(speechLang, { onInterim, onLevel, onProcessing, silenceMs = 1800 } = {}) {
   return new Promise(async (resolve) => {
     aborted = false;
     let stream;
@@ -141,26 +186,27 @@ function listenWithSarvam(speechLang, { onInterim, onLevel, onProcessing, silenc
     rec.onstop = async () => {
       if (aborted) return done({ error: 'aborted' });
       if (!chunks.length) return done({ error: 'no-speech' });
-      const blob = new Blob(chunks, { type: rec.mimeType || mimeType || 'audio/webm' });
-      if (blob.size < 900) return done({ error: 'no-speech' });
+      const rawBlob = new Blob(chunks, { type: rec.mimeType || mimeType || 'audio/webm' });
+      if (rawBlob.size < 900) return done({ error: 'no-speech' });
 
       if (onProcessing) onProcessing();
       else if (onInterim) onInterim('…');
 
       try {
+        const wavBlob = await blobToWav16kMono(rawBlob);
         const res = await fetch(`/api/stt?lang=${encodeURIComponent(speechLang)}`, {
           method: 'POST',
-          headers: { 'Content-Type': blob.type || 'audio/webm' },
-          body: blob,
+          headers: { 'Content-Type': 'audio/wav' },
+          body: wavBlob,
         });
         const json = await res.json().catch(() => ({}));
         if (!res.ok) throw new Error(json.error || `STT HTTP ${res.status}`);
         const text = String(json.text || '').trim();
         if (!text) return done({ error: 'no-speech' });
-        return done({ text, confidence: 1, alternatives: [], source: 'sarvam' });
+        return done({ text, confidence: 1, alternatives: [], source: 'wispr' });
       } catch (err) {
-        console.warn('[sarvam-stt] failed:', err.message);
-        return done({ error: 'sarvam-stt-failed' });
+        console.warn('[wispr-stt] failed:', err.message);
+        return done({ error: 'wispr-stt-failed' });
       }
     };
 
@@ -302,18 +348,18 @@ function listenWithWebSpeech(speechLang, { onInterim, continuous = true, silence
 }
 
 /**
- * Listen for speech. Uses Sarvam STT when preferSarvam is enabled, falling back
- * to Web Speech API if Sarvam is unavailable or fails.
+ * Listen for speech. Uses Wispr Flow STT when preferWispr is enabled, falling
+ * back to Web Speech API if Wispr is unavailable or fails.
  */
 export async function listen(speechLang, opts = {}) {
-  const { preferSarvam = false, onLevel, ...rest } = opts;
-  if (preferSarvam && mediaRecSupported) {
-    const r = await listenWithSarvam(speechLang, {
+  const { preferWispr = false, onLevel, ...rest } = opts;
+  if (preferWispr && mediaRecSupported) {
+    const r = await listenWithWispr(speechLang, {
       ...rest,
       onLevel,
       silenceMs: rest.continuous === false ? 900 : rest.silenceMs || 1800,
     });
-    if (r.error !== 'sarvam-stt-failed') return r;
+    if (r.error !== 'wispr-stt-failed') return r;
   }
   if (!SR) return { error: 'unsupported' };
   if (onLevel) startMeter(onLevel);
@@ -344,7 +390,8 @@ export function stopListening() {
   }
 }
 
-function speakWithBrowser(text, speechLang) {
+/** Speak text via browser speechSynthesis. Resolves true when finished. */
+export function speak(text, speechLang) {
   return new Promise((resolve) => {
     if (!ttsSupported || !text) return resolve(false);
     const voice = voiceFor(speechLang);
@@ -368,54 +415,7 @@ function speakWithBrowser(text, speechLang) {
   });
 }
 
-/** Speak text via Sarvam TTS when enabled, falling back to browser speechSynthesis. */
-export async function speak(text, speechLang, { preferSarvam = false } = {}) {
-  if (!text) return false;
-  stopSpeaking();
-
-  if (preferSarvam) {
-    try {
-      const res = await fetch('/api/tts', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text, lang: speechLang }),
-      });
-      const json = await res.json().catch(() => ({}));
-      if (res.ok && json.audioBase64) {
-        return await new Promise((resolve) => {
-          const audio = new Audio(`data:${json.mimeType || 'audio/mpeg'};base64,${json.audioBase64}`);
-          currentAudio = audio;
-          let done = false;
-          const finish = (ok) => {
-            if (currentAudio === audio) currentAudio = null;
-            if (!done) {
-              done = true;
-              resolve(ok);
-            }
-          };
-          audio.onended = () => finish(true);
-          audio.onerror = () => finish(false);
-          audio.play().catch(() => finish(false));
-        });
-      }
-    } catch {
-      // Fall back to browser speechSynthesis
-    }
-  }
-
-  return speakWithBrowser(text, speechLang);
-}
-
 export function stopSpeaking() {
-  if (currentAudio) {
-    try {
-      currentAudio.pause();
-      currentAudio.currentTime = 0;
-    } catch {
-      /* ignore */
-    }
-    currentAudio = null;
-  }
   if (ttsSupported) speechSynthesis.cancel();
 }
 

@@ -191,12 +191,19 @@ export async function handleCommand(input, db, { aiParse, aiFirst = false } = {}
 
   if (!parse && !offlineBatch) return withMeta(err(t(lang, 'not_understood')), 'rules', null, 'offline');
 
-  const weak = !parse || parse.intent === 'unknown' || parse.confidence < 0.6
-    || (['add_stock', 'sell_stock', 'set_stock', 'restock', 'check_stock'].includes(parse.intent) && !parse.productId && !parse.productName);
+  const exactAmbiguousProductQty = parse?.intent === 'unknown' && parse.productId && parse.quantity != null && (parse.unknownCount || 0) === 0;
+  const weak = !exactAmbiguousProductQty && (
+    !parse || parse.intent === 'unknown' || parse.confidence < 0.75
+    || (['add_stock', 'sell_stock', 'set_stock', 'restock', 'check_stock'].includes(parse.intent) && !parse.productId)
+    || (!input.context && ['add_stock', 'sell_stock', 'set_stock'].includes(parse.intent) && parse.quantity == null)
+    || (!input.context && ['credit_give', 'credit_payment'].includes(parse.intent) && (!parse.customerId || parse.amount == null))
+    || (!input.context && (parse.unknownCount || 0) > 0)
+  );
 
   if ((weak || isCompoundOrRepair) && aiParse) {
     try {
-      const ai = normalizeAiResult(await aiParse(input.text, db, lang), input.text);
+      const rawAi = await aiParse(input.text, db, lang);
+      const ai = normalizeAiResult(rawAi, input.text);
       if (ai) {
         if (ai.actions.length > 1 || ai.corrections.length > 0) {
           return withMeta(resolveBatch(ai.actions, db, lang, ai.corrections), 'ai', ai.provider, 'fallback');
@@ -205,6 +212,10 @@ export async function handleCommand(input, db, { aiParse, aiFirst = false } = {}
         const res = resolve(parse, db, lang);
         res.parse = parse;
         return withMeta(res, 'ai', ai.provider, 'fallback');
+      }
+      // If Gemini explicitly determined a low-confidence leftover-word utterance is not a command, don't execute the weak rule guess.
+      if (rawAi && parse && parse.confidence < 0.75 && (parse.unknownCount || 0) > 0) {
+        return withMeta(err(t(lang, 'not_understood')), 'ai', rawAi.provider || 'ai', 'fallback');
       }
     } catch (e) {
       console.warn('[ai] falling back to rules:', e.message);

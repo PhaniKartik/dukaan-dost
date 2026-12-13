@@ -271,6 +271,7 @@ function analyse(tokens, rawText, db) {
   }
   const rest = leftoverWords(tokens, new Set());
   const restUnknown = rest.filter((t) => ![...known].some((k) => k.length >= 3 && t.startsWith(k)) && !known.has(t));
+  out.unknownCount = restUnknown.length;
 
   // ---------- Credit ledger (khata) ----------
   const hasCurrency = tokens.some((t) => CURRENCY.some((c) => t === c || (c.length > 1 && t.startsWith(c))));
@@ -315,6 +316,10 @@ function analyse(tokens, rawText, db) {
   else if (product) { out.intent = 'check_stock'; out.implicit = true; } // just a product name
 
   if (out.intent === 'unknown' && !product && !numbers.length) out.confidence = 0.2;
+  else if (out.intent !== 'unknown' && restUnknown.length > 0 && !out.customerName && !out.productName) {
+    // Unexpected leftover words in a known-entity command (e.g. "why didn't you add 5 biscuits")
+    out.confidence = 0.55;
+  }
   return out;
 }
 

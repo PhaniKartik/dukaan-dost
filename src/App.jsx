@@ -142,7 +142,7 @@ export default function App() {
       if (!settingsRef.current.speak) return;
       const cur = createI18n(langRef.current);
       setOrb({ mode: 'speaking', status: cur.tr('speaking') });
-      const ok = await speak(text, cur.speechLang, { preferSarvam: Boolean(dataRef.current.sarvam) });
+      const ok = await speak(text, cur.speechLang);
       if (!ok && bubbleId && !noVoiceWarnedRef.current) {
         noVoiceWarnedRef.current = true;
         setMessages((prev) =>
@@ -161,7 +161,7 @@ export default function App() {
     setOrb({ mode: 'listening', status: cur.tr('listening') });
     if (settingsRef.current.counterMode) chimeListen();
     const r = await listen(cur.speechLang, {
-      preferSarvam: Boolean(dataRef.current.sarvam),
+      preferWispr: Boolean(dataRef.current.wispr),
       continuous,
       silenceMs,
       onLevel: (lvl) => {
@@ -384,7 +384,7 @@ export default function App() {
   const listenCommand = useCallback(async () => {
     const cur = createI18n(langRef.current);
     resetPanels();
-    const canListen = srSupported || (Boolean(dataRef.current.sarvam) && mediaRecSupported);
+    const canListen = srSupported || (Boolean(dataRef.current.wispr) && mediaRecSupported);
     if (!canListen) {
       setOrb({ mode: 'idle', status: cur.tr('no_sr') });
       showTranscriptEditor('');
@@ -479,7 +479,7 @@ export default function App() {
     const r = await api('/api/undo', { lang: cur.code });
     setData(r.state);
     showToast(r.message);
-    if (settingsRef.current.speak) speak(r.message, cur.speechLang, { preferSarvam: Boolean(dataRef.current.sarvam) });
+    if (settingsRef.current.speak) speak(r.message, cur.speechLang);
   }, [showToast]);
 
   const handleClearOrders = useCallback(async () => {

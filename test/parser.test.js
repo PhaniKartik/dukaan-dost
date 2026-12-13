@@ -346,3 +346,52 @@ test('aiFirst uses AI as primary NLU and falls back to offline rules on error', 
   assert.equal(r2.action.productId, 'rice');
   assert.equal(r2.action.qty, 20);
 });
+
+test('confidence-gated hybrid skips AI on high-confidence commands and escalates on low-confidence/complex ones', async () => {
+  let aiCalls = 0;
+  const spyAi = async (text) => {
+    aiCalls++;
+    if (text.includes('why')) {
+      return { actions: [{ intent: 'unknown' }], corrections: [], provider: 'gemini' };
+    }
+    return {
+      actions: [
+        { intent: 'sell_stock', text, productId: 'biscuit', productName: null, quantity: 5, unit: 'packet', customerId: null, customerName: 'Divya', amount: null, confidence: 0.85, source: 'ai' },
+        { intent: 'credit_give', text, productId: null, productName: null, quantity: null, unit: null, customerId: null, customerName: 'Divya', amount: 200, confidence: 0.85, source: 'ai' },
+      ],
+      corrections: [],
+      provider: 'gemini',
+    };
+  };
+
+  // High-confidence simple commands stay local (0 AI calls)
+  const simple1 = await handleCommand({ text: '20 rice bags came in', lang: 'en' }, seed(), { aiParse: spyAi });
+  assert.equal(aiCalls, 0);
+  assert.equal(simple1.meta.engine, 'rules');
+  assert.equal(simple1.action.type, 'stock_add');
+
+  const simple2 = await handleCommand({ text: 'Ramesh ne 500 udhaar liya', lang: 'en' }, seed(), { aiParse: spyAi });
+  assert.equal(aiCalls, 0);
+  assert.equal(simple2.meta.engine, 'rules');
+  assert.equal(simple2.action.type, 'credit_give');
+
+  // Exact "10 sugar" disambiguation also stays fast and local
+  const ambig = await handleCommand({ text: '10 sugar', lang: 'en' }, seed(), { aiParse: spyAi });
+  assert.equal(aiCalls, 0);
+  assert.equal(ambig.kind, 'ask');
+
+  // Low-confidence leftover-word complaint escalates to Gemini and does NOT accidentally add stock
+  const complaint = await handleCommand({ text: 'but why did you add 5 biscuits', lang: 'en' }, seed(), { aiParse: spyAi });
+  assert.equal(aiCalls, 1);
+  assert.equal(complaint.kind, 'error');
+  assert.equal(complaint.meta.engine, 'ai');
+  assert.equal(complaint.meta.mode, 'fallback');
+
+  // Compound / new-customer utterance escalates to Gemini
+  const compound = await handleCommand({ text: 'Divya bought 5 biscuit packets and owes 200', lang: 'en' }, seed(), { aiParse: spyAi });
+  assert.equal(aiCalls, 2);
+  assert.equal(compound.kind, 'confirm');
+  assert.equal(compound.actions.length, 2);
+  assert.equal(compound.meta.engine, 'ai');
+  assert.equal(compound.meta.mode, 'fallback');
+});

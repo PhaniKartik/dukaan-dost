@@ -1,18 +1,15 @@
-// Versatile AI understanding using Google Gemini and/or Sarvam AI.
-// Acts as the primary NLU engine when configured, with automatic cross-provider
-// fallback and the offline rule parser (parser.js) as the zero-downtime backup.
+// Primary AI NLU engine using Google Gemini when GEMINI_API_KEY (or GOOGLE_API_KEY)
+// is configured. The offline rule parser (parser.js) acts as the instant backup.
 import { GoogleGenAI } from '@google/genai';
-import { sarvamEnabled, sarvamChatJson } from './sarvam.js';
 
 try { process.loadEnvFile?.(); } catch { /* .env is optional */ }
 
 const GEMINI_KEY = (process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || '').trim();
 export const geminiEnabled = Boolean(GEMINI_KEY) && !/^your|placeholder|xxx/i.test(GEMINI_KEY);
 const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
-const PROVIDER = (process.env.AI_PROVIDER || 'auto').toLowerCase();
 
-export const aiEnabled = geminiEnabled || sarvamEnabled;
-export const aiProviderLabel = [sarvamEnabled && 'Sarvam', geminiEnabled && 'Gemini'].filter(Boolean).join(' + ') || 'Offline';
+export const aiEnabled = geminiEnabled;
+export const aiProviderLabel = geminiEnabled ? 'Gemini' : 'Offline';
 
 const geminiClient = geminiEnabled
   ? new GoogleGenAI({ apiKey: GEMINI_KEY, httpOptions: { timeout: 10_000 } })
@@ -99,11 +96,11 @@ function buildUserPrompt(text, db) {
   return `Products:\n${catalog}\n\nCustomers:\n${people}\n\nSentence: ${text}`;
 }
 
-async function geminiJson(userPrompt) {
+export async function aiParse(text, db) {
   if (!geminiClient) return null;
   const response = await geminiClient.models.generateContent({
     model: GEMINI_MODEL,
-    contents: userPrompt,
+    contents: buildUserPrompt(text, db),
     config: {
       systemInstruction: SYSTEM,
       temperature: 0,
@@ -112,26 +109,10 @@ async function geminiJson(userPrompt) {
       responseJsonSchema: SCHEMA,
     },
   });
-  return response.text ? JSON.parse(response.text) : null;
-}
-
-export async function aiParse(text, db) {
-  if (!aiEnabled) return null;
-  const userPrompt = buildUserPrompt(text, db);
-  const order = PROVIDER === 'sarvam'
-    ? [['sarvam', () => sarvamChatJson(SYSTEM, userPrompt, SCHEMA)], ['gemini', () => geminiJson(userPrompt)]]
-    : [['gemini', () => geminiJson(userPrompt)], ['sarvam', () => sarvamChatJson(SYSTEM, userPrompt, SCHEMA)]];
-
-  for (const [name, fn] of order) {
-    if ((name === 'gemini' && !geminiEnabled) || (name === 'sarvam' && !sarvamEnabled)) continue;
-    try {
-      const r = await fn();
-      const actions = Array.isArray(r?.actions) ? r.actions.map((a) => mapAction(a, text, db)) : [];
-      const corrections = Array.isArray(r?.corrections) ? r.corrections.filter(Boolean) : [];
-      if (actions.length) return { actions, corrections, provider: name };
-    } catch (e) {
-      console.warn(`[ai:${name}] failed, trying next provider/backup:`, e.message);
-    }
-  }
-  return null;
+  if (!response.text) return null;
+  const r = JSON.parse(response.text);
+  const actions = Array.isArray(r?.actions) ? r.actions.map((a) => mapAction(a, text, db)) : [];
+  const corrections = Array.isArray(r?.corrections) ? r.corrections.filter(Boolean) : [];
+  if (!actions.length) return null;
+  return { actions, corrections, provider: 'gemini' };
 }
