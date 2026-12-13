@@ -457,3 +457,60 @@ test('"no no" self-correction + misheard "rise" -> rice resolves offline', async
   assert.equal(r.actions[1].amount, 1000);
   assert.ok(r.corrections.some((c) => c.includes('Biscuits') && c.includes('Rice')));
 });
+
+test('supplier purchase + payable compounds in English and Hinglish, applies, pays, and undoes cleanly', async () => {
+  const local = seed();
+  const riceBefore = local.products.find((p) => p.id === 'rice').qty;
+
+  const r1 = await handleCommand(
+    { text: 'I have taken 20 rice bags from SR agencies and I need to pay them 10,000.', lang: 'en' },
+    local
+  );
+  assert.equal(r1.kind, 'confirm');
+  assert.equal(r1.actions.length, 2);
+  assert.equal(r1.actions[0].type, 'stock_add');
+  assert.equal(r1.actions[0].productId, 'rice');
+  assert.equal(r1.actions[0].qty, 20);
+  assert.equal(r1.actions[0].supplierName, 'Sr Agencies');
+  assert.equal(r1.actions[1].type, 'payable_give');
+  assert.equal(r1.actions[1].supplierName, 'Sr Agencies');
+  assert.equal(r1.actions[1].amount, 10000);
+
+  const applied = applyBatch(r1.actions, 'en', local);
+  assert.equal(applied.ok, true);
+  assert.equal(local.products.find((p) => p.id === 'rice').qty, riceBefore + 20);
+  const supp = local.suppliers.find((s) => s.name === 'Sr Agencies');
+  assert.ok(supp);
+  assert.equal(supp.balance, 10000);
+  assert.equal(applied.txs[0].supplierId, supp.id);
+
+  // Pay supplier partially
+  const pay = await handleCommand({ text: 'I paid SR Agencies 4000', lang: 'en' }, local);
+  assert.equal(pay.kind, 'confirm');
+  assert.equal(pay.action.type, 'payable_pay');
+  assert.equal(pay.action.supplierId, supp.id);
+  assert.equal(pay.action.amount, 4000);
+  applyAction(pay.action, 'en', local);
+  assert.equal(supp.balance, 6000);
+
+  // Undo payment, then batch undo supplier purchase
+  undoLast('en', local);
+  assert.equal(supp.balance, 10000);
+  undoLast('en', local);
+  assert.equal(local.products.find((p) => p.id === 'rice').qty, riceBefore);
+  assert.equal(local.suppliers.find((s) => s.name === 'Sr Agencies'), undefined);
+
+  // Hinglish compound phrasing
+  const r2 = await handleCommand(
+    { text: 'Maine 20 kilo rice packets Udhar liye SR Regency se aur unko 10000 dena hai', lang: 'en' },
+    seed()
+  );
+  assert.equal(r2.kind, 'confirm');
+  assert.equal(r2.actions.length, 2);
+  assert.equal(r2.actions[0].type, 'stock_add');
+  assert.equal(r2.actions[0].productId, 'rice');
+  assert.equal(r2.actions[0].qty, 20);
+  assert.equal(r2.actions[1].type, 'payable_give');
+  assert.equal(r2.actions[1].supplierName, 'Sr Regency');
+  assert.equal(r2.actions[1].amount, 10000);
+});

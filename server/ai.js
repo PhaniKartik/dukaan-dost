@@ -25,6 +25,9 @@ const INTENTS = [
   'credit_give',
   'credit_payment',
   'credit_check',
+  'payable_give',
+  'payable_payment',
+  'payable_check',
   'undo',
   'unknown',
 ];
@@ -32,7 +35,7 @@ const UNITS = ['', 'bag', 'kg', 'litre', 'packet', 'box', 'piece'];
 
 const ACTION_SCHEMA = {
   type: 'object',
-  required: ['intent', 'product_id', 'new_product_name', 'quantity', 'unit', 'customer_id', 'new_customer_name', 'amount'],
+  required: ['intent', 'product_id', 'new_product_name', 'quantity', 'unit', 'customer_id', 'new_customer_name', 'supplier_id', 'new_supplier_name', 'amount'],
   properties: {
     intent: { type: 'string', enum: INTENTS },
     product_id: { type: 'string', description: 'id of an existing product, or "" if none' },
@@ -41,7 +44,9 @@ const ACTION_SCHEMA = {
     unit: { type: 'string', enum: UNITS },
     customer_id: { type: 'string', description: 'id of an existing customer, or "" if none' },
     new_customer_name: { type: 'string', description: 'customer name not in the list, in Latin letters, else ""' },
-    amount: { type: 'number', description: 'rupee amount for credit entries, 0 if not said' },
+    supplier_id: { type: 'string', description: 'id of an existing supplier, or "" if none' },
+    new_supplier_name: { type: 'string', description: 'supplier/wholesaler name not in the list, in Latin letters, else ""' },
+    amount: { type: 'number', description: 'rupee amount for credit/payable entries, 0 if not said' },
   },
 };
 
@@ -64,15 +69,21 @@ const SCHEMA = {
 
 const SYSTEM = `You convert one spoken utterance from an Indian shopkeeper into structured inventory or credit-ledger (khata/udhaar) actions.
 Speech may be Hindi, Telugu, Tamil, Kannada or English, mixed freely, in native script or romanised, and may contain speech-recognition errors (like "ohms"/"os"/"o's" for "owes", "boat"/"but" for "bought", "eat" for "eight", "find" for "five", "detect" for "deduct", "at" for "add"), filler words, compound multi-item requests, or mid-sentence self-corrections.
-Intents: add_stock (shopkeeper restocked/received goods), sell_stock (customer bought/took goods or shopkeeper sold goods), check_stock (how much is left), set_stock (stock is exactly N), restock (add to order list), low_stock (what is running out), credit_give (customer took goods/money on credit or owes money), credit_payment (customer paid back), credit_check (how much a customer or everyone owes), undo (revert/delete the last entry), unknown.
+Intents:
+- Inventory: add_stock (shopkeeper restocked/received/bought goods for shop), sell_stock (customer bought/took goods or shopkeeper sold goods), check_stock (how much is left), set_stock (stock is exactly N), restock (add to order list), low_stock (what is running out).
+- Customer Khata (money customers owe shopkeeper): credit_give (customer took goods/money on credit or owes shopkeeper), credit_payment (customer paid shopkeeper back), credit_check (how much a customer or all customers owe).
+- Supplier Payables (money shopkeeper owes a wholesaler/agency/supplier): payable_give (shopkeeper took goods from a supplier or needs to pay/owes a supplier), payable_payment (shopkeeper paid money back to a supplier), payable_check (how much shopkeeper owes a supplier or all suppliers).
+- Other: undo (revert/delete the last entry), unknown.
 Rules:
 1. Self-corrections: If the speaker corrects themselves mid-sentence (e.g. "2kg sugar wait no 3kg", "Ramesh sorry Suresh", "10 packets nahi 20 packets"), output ONLY the final corrected values in actions and briefly summarize each change in corrections (e.g. "2kg -> 3kg").
-2. Compound utterances & who-took-what mapping: If a customer takes/buys items AND owes money (e.g. "Divya has bought 5 biscuit packets and owes Rs 200", or "Sold 2 oil packets and 5 biscuits, put 150 on Lakshmi's khata"), output BOTH a sell_stock action for each item (with customer_id/new_customer_name set!) AND a credit_give action for the amount owed.
-3. Match products and customers to the given ids even when spoken in another language or misheard. Use "" and 0 for anything not said. If the sentence is not a shop command or is a negation/prohibition like "do not add 10 bags of rice", return a single action with intent "unknown".`;
+2. Compound customer sale on credit: If a customer takes/buys items AND owes money (e.g. "Divya has bought 5 biscuit packets and owes Rs 200", or "Sold 2 oil packets and 5 biscuits, put 150 on Lakshmi's khata"), output BOTH a sell_stock action for each item (with customer_id/new_customer_name set!) AND a credit_give action for the amount owed.
+3. Compound supplier purchase on credit: If the shopkeeper took/bought/received goods FROM a supplier/agency AND owes/needs to pay them money (e.g. "I took 20 rice bags from SR Agencies and I need to pay them 10000", or "Maine 20 rice packets Udhar liye SR Regency se aur unko 10000 dena hai"), output BOTH an add_stock action for each item (with supplier_id/new_supplier_name set!) AND a payable_give action for the amount the shopkeeper owes that supplier. Do NOT put the supplier in customer_id/new_customer_name or credit_give.
+4. Match products, customers, and suppliers to the given ids even when spoken in another language or misheard. Use "" and 0 for anything not said. If the sentence is not a shop command or is a negation/prohibition like "do not add 10 bags of rice", return a single action with intent "unknown".`;
 
 function mapAction(r, text, db) {
   const product = db.products.find((p) => p.id === r.product_id);
   const customer = db.customers.find((c) => c.id === r.customer_id);
+  const supplier = (db.suppliers || []).find((s) => s.id === r.supplier_id);
   return {
     intent: INTENTS.includes(r.intent) ? r.intent : 'unknown',
     text,
@@ -82,6 +93,8 @@ function mapAction(r, text, db) {
     unit: r.unit || null,
     customerId: customer?.id ?? null,
     customerName: !customer && r.new_customer_name ? r.new_customer_name : null,
+    supplierId: supplier?.id ?? null,
+    supplierName: !supplier && r.new_supplier_name ? r.new_supplier_name : null,
     amount: r.amount > 0 ? r.amount : null,
     confidence: 0.85,
     source: 'ai',
@@ -91,7 +104,8 @@ function mapAction(r, text, db) {
 function buildUserPrompt(text, db) {
   const catalog = db.products.map((p) => `${p.id}: ${[p.name, ...Object.values(p.names || {})].join(' / ')} (unit ${p.unit})`).join('\n');
   const people = db.customers.map((c) => `${c.id}: ${c.name}`).join('\n');
-  return `Products:\n${catalog}\n\nCustomers:\n${people}\n\nSentence: ${text}`;
+  const vendors = (db.suppliers || []).map((s) => `${s.id}: ${s.name}`).join('\n');
+  return `Products:\n${catalog}\n\nCustomers:\n${people}${vendors ? `\n\nSuppliers:\n${vendors}` : ''}\n\nSentence: ${text}`;
 }
 
 export async function aiParse(text, db) {
@@ -113,14 +127,21 @@ export async function aiParse(text, db) {
   const actions = Array.isArray(r?.actions) ? r.actions.map((a) => mapAction(a, text, db)) : [];
   const corrections = Array.isArray(r?.corrections) ? r.corrections.filter(Boolean) : [];
   if (!actions.length) return null;
-  // Carry customer across compound actions if Gemini set it on one action and omitted it on a sibling.
+  // Carry customer/supplier across compound actions if Gemini set it on one action and omitted it on a sibling.
   let activeCust = null;
+  let activeSupp = null;
   for (const a of actions) {
     if (a.customerId || a.customerName) {
       activeCust = { customerId: a.customerId || null, customerName: a.customerName || null };
     } else if (activeCust && ['credit_give', 'credit_payment', 'credit_check', 'sell_stock'].includes(a.intent)) {
       a.customerId = activeCust.customerId;
       a.customerName = activeCust.customerName;
+    }
+    if (a.supplierId || a.supplierName) {
+      activeSupp = { supplierId: a.supplierId || null, supplierName: a.supplierName || null };
+    } else if (activeSupp && ['payable_give', 'payable_payment', 'payable_check', 'add_stock'].includes(a.intent)) {
+      a.supplierId = activeSupp.supplierId;
+      a.supplierName = activeSupp.supplierName;
     }
   }
   return { actions, corrections, provider: 'gemini' };

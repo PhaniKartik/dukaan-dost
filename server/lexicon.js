@@ -134,6 +134,7 @@ export const STOPWORDS = new Set([
   'இன்று', 'உள்ளது', 'நான்', 'ಇವತ್ತು', 'ಇದೆ', 'ನಾನು',
   // verbs and fillers that surround a customer name in khata sentences
   'took', 'take', 'taken', 'give', 'gave', 'given', 'lent', 'borrow', 'borrowed', 'back', 'at', 'with', 'by', 'him', 'her', 'them',
+  'need', 'want', 'must', 'ought', 'dena', 'dene', 'chukana', 'देना', 'देने', 'unko', 'unhe', 'inhe', 'unse', 'उनको', 'उन्हें',
   'had', 'said', 'told', 'she', 'he', 'me', 'you', 'will', 'would', 'should', 'could', 'didn', 'didnt', 'did', 'um', 'umm', 'uh', 'uhh', 'hmm', 'oh',
   'kiye', 'kiya', 'kijiye', 'likho', 'likh', 'likhna', 'likhiye', 'likhdo', 'daalo', 'daal', 'dalo', 'jodo', 'note', 'write', 'put', 'entry',
   'teeskunnadu', 'teeskundi', 'teesukunnadu', 'teesukundi', 'tisukunnadu', 'tisukundi', 'teeskunnaru', 'ichanu', 'ichchanu', 'ichadu', 'ichindi', 'raayi', 'rayi', 'raasko',
@@ -174,6 +175,7 @@ export const NOT_NAMES = new Set([
   'stock', 'maal', 'saamaan', 'saman', 'samaan', 'cheez', 'paise', 'paisa', 'paisay', 'money', 'cash', 'hisaab', 'hisab', 'khata', 'khaata',
   'udhaar', 'udhar', 'udhaari', 'baaki', 'baki', 'payment', 'order', 'sale', 'credit', 'amount', 'rupaye', 'rupees',
   'owes', 'owed', 'ohms', 'ohm', 'owns', 'own', 'olds',
+  'need', 'want', 'must', 'ought', 'unko', 'unhe', 'inhe', 'unse', 'supplier', 'vendor',
   'naam', 'name', 'called', 'नाम', 'పేరు', 'பெயர்', 'ಹೆಸರು',
   'haan', 'han', 'nahi', 'nahin', 'yes', 'no', 'ok', 'okay', 'cancel', 'chhodo', 'rehne', 'ruko', 'wait', 'sorry', 'hello', 'namaste',
   'कुल', 'सब', 'सबका', 'सभी', 'कितना', 'कितने', 'कितनी', 'कौन', 'किसने', 'किसको', 'किसका', 'मैंने', 'मैने', 'हमने', 'उसने', 'उन्होंने',

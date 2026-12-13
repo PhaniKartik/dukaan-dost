@@ -153,13 +153,22 @@ function listenWithCloudStt(speechLang, { sttProvider = 'gemini', onInterim, onL
           body: rawBlob,
         });
         const json = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(json.error || `STT HTTP ${res.status}`);
+        if (!res.ok) {
+          let msg = json.error || `STT HTTP ${res.status}`;
+          try {
+            const parsed = JSON.parse(msg);
+            if (parsed?.error?.message) msg = parsed.error.message;
+          } catch { /* plain text error */ }
+          const err = new Error(msg);
+          err.status = res.status;
+          throw err;
+        }
         const text = String(json.text || '').trim();
         if (!text) return done({ error: 'no-speech' });
         return done({ text, confidence: 1, alternatives: [], source: sttProvider });
       } catch (err) {
         console.warn(`[${sttProvider}-stt] failed:`, err.message);
-        return done({ error: 'cloud-stt-failed' });
+        return done({ error: 'cloud-stt-failed', detail: err.message, status: err.status || 0 });
       }
     };
 
@@ -301,12 +310,26 @@ function listenWithWebSpeech(speechLang, { onInterim, continuous = true, silence
 }
 
 /**
- * Listen for speech. Uses Gemini Audio STT when configured, falling back to
- * Web Speech API if cloud STT is unavailable or fails.
+ * Listen for speech. Prefers browser Web Speech API when available for fast,
+ * zero-API local recognition of short commands, falling back to Gemini Audio STT
+ * when browser speech recognition is unavailable or fails.
  */
 export async function listen(speechLang, opts = {}) {
-  const { sttProvider = null, onLevel, ...rest } = opts;
-  if (sttProvider && sttProvider !== 'webspeech' && mediaRecSupported) {
+  const { sttProvider = null, onLevel, onFallback, ...rest } = opts;
+  const canCloud = Boolean(sttProvider && sttProvider !== 'webspeech' && mediaRecSupported);
+
+  if (SR) {
+    if (onLevel) startMeter(onLevel);
+    const ws = await listenWithWebSpeech(speechLang, rest);
+    stopMeter();
+    const shouldCloudFallback =
+      canCloud &&
+      ['unsupported', 'service-not-allowed', 'language-not-supported', 'audio-capture', 'network'].includes(ws.error);
+    if (!shouldCloudFallback) return ws;
+    if (onFallback) onFallback(ws.error);
+  }
+
+  if (canCloud) {
     const r = await listenWithCloudStt(speechLang, {
       ...rest,
       sttProvider,
@@ -314,12 +337,10 @@ export async function listen(speechLang, opts = {}) {
       silenceMs: rest.continuous === false ? 900 : rest.silenceMs || 2600,
     });
     if (r.error !== 'cloud-stt-failed') return r;
+    return { error: 'cloud-stt-error', detail: r.detail };
   }
-  if (!SR) return { error: 'unsupported' };
-  if (onLevel) startMeter(onLevel);
-  const ws = await listenWithWebSpeech(speechLang, rest);
-  stopMeter();
-  return ws;
+
+  return { error: 'unsupported' };
 }
 
 /** Gracefully finish listening and submit whatever was spoken so far. */

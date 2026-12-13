@@ -52,6 +52,13 @@ const SUFFIXES = NAME_SUFFIXES.map(normWord);
 // that "Rameshwar" is NOT taken to be Ramesh.
 const NAME_TAILS = new Set([...SUFFIXES, 'ji', 'ko', 'ka', 'ki', 'ke', 'ne', 'se', 'ku', 'garu', 'gaaru', 'bhai', 'जी'].map(normWord));
 const CREDIT_INTENTS = new Set(['credit_give', 'credit_payment', 'credit_check']);
+const PAYABLE_INTENTS = new Set(['payable_give', 'payable_payment', 'payable_check']);
+const FIRST_PERSON = new Set(['i', 'we', 'maine', 'main', 'mai', 'humne', 'hum', 'मैंने', 'मैने', 'हमने', 'నేను', 'நான்', 'ನಾನು'].map(normWord));
+const PAYABLE_PHRASES = [
+  'need to pay', 'have to pay', 'got to pay', 'need to give', 'have to give', 'i owe', 'we owe',
+  'dena hai', 'dene hain', 'dene hai', 'chukana hai', 'देना है', 'देने हैं', 'चुकाना है',
+  'ఇవ్వాలి', 'கொடுக்க வேண்டும்', 'ಕೊಡಬೇಕು',
+].map(normWord);
 const TOOK_WORDS = new Set([
   'took', 'take', 'taken', 'liya', 'liye',
   'teeskunnadu', 'teeskundi', 'teesukunnadu', 'teesukundi', 'tisukunnadu', 'tisukundi', 'teeskunnaru',
@@ -202,10 +209,29 @@ const tokenize = (raw) => { const s = normalize(raw); return s ? s.split(' ').fi
  * intent: add_stock | sell_stock | check_stock | set_stock | restock |
  *         low_stock | credit_give | credit_payment | credit_check | unknown
  */
+function extractSupplierName(tokens, digitsPresent, db) {
+  const plain = (t) => nameable(t, digitsPresent) && !FIRST_PERSON.has(t);
+  for (let i = 0; i < tokens.length; i++) {
+    if ((tokens[i] === 'from' || tokens[i] === 'to' || tokens[i] === 'for') && i + 1 < tokens.length && plain(tokens[i + 1])) {
+      let e = i + 2;
+      while (e < tokens.length && e - i <= 4 && plain(tokens[e]) && !isKeyword(tokens[e])) e++;
+      const phrase = tokens.slice(i + 1, e);
+      if (!isProductish(phrase, db)) return pretty(phrase.join(' '));
+    }
+    if ((tokens[i] === 'se' || tokens[i] === 'से') && i > 0 && plain(tokens[i - 1])) {
+      let s = i - 1;
+      while (s > 0 && i - s < 3 && plain(tokens[s - 1]) && !isKeyword(tokens[s - 1])) s--;
+      const phrase = tokens.slice(s, i);
+      if (!isProductish(phrase, db)) return pretty(phrase.join(' '));
+    }
+  }
+  return null;
+}
+
 export function parseCommand(rawText, db) {
   const tokens = tokenize(rawText);
   const base = analyse(tokens, rawText, db);
-  if (base.customerId) return base;
+  if (base.customerId || base.supplierId || base.supplierName || PAYABLE_INTENTS.has(base.intent)) return base;
   // A new customer's name may look like a keyword or a product ("Kamala",
   // "Payal", "Dalbir"). Take the word(s) from where a name sits, and accept
   // them if the rest of the sentence is still a khata command without them.
@@ -237,6 +263,7 @@ function analyse(tokens, rawText, db) {
   const unit = detectUnit(tokens);
   const product = matchEntity(tokens, text, db.products);
   const customer = matchEntity(tokens, text, db.customers, { strict: true });
+  const supplier = matchEntity(tokens, text, db.suppliers || [], { strict: true });
 
   const f = {
     add: has(tokens, text, 'add') || phraseHas(text, W.addPhrases),
@@ -256,10 +283,11 @@ function analyse(tokens, rawText, db) {
     intent: 'unknown', text: rawText, quantity, unit,
     productId: product?.id ?? null, productName: null,
     customerId: customer?.id ?? null, customerName: null,
+    supplierId: supplier?.id ?? null, supplierName: null,
     amount: null, confidence: 0.9, source: 'rules',
   };
 
-  if (f.undo && !numbers.length && !product && !customer) {
+  if (f.undo && !numbers.length && !product && !customer && !supplier) {
     out.intent = 'undo';
     return out;
   }
@@ -272,12 +300,62 @@ function analyse(tokens, rawText, db) {
 
   // Words that are not keywords/numbers/known names: candidate new product or customer name.
   const known = new Set();
-  for (const e of [product, customer].filter(Boolean)) {
+  for (const e of [product, customer, supplier].filter(Boolean)) {
     [e.name, ...(e.aliases || []), ...Object.values(e.names || {})].forEach((a) => normWord(a).split(' ').forEach((p) => known.add(p)));
   }
   const rest = leftoverWords(tokens, new Set());
   const restUnknown = rest.filter((t) => ![...known].some((k) => k.length >= 3 && t.startsWith(k)) && !known.has(t));
   out.unknownCount = restUnknown.length;
+
+  const digitsPresent = numbers.length > 0;
+  const hasFirstPerson = tokens.some((t, i) => FIRST_PERSON.has(t) && tokens[i + 1] !== 'said' && tokens[i + 1] !== 'told');
+  const hasTook = tokens.some((t) => TOOK_WORDS.has(t));
+  const hasBought = tokenHas(tokens, BOUGHT_STEMS);
+  const hasPayablePhrase = phraseHas(text, PAYABLE_PHRASES);
+  const hasFromCue = tokens.includes('from') || tokens.includes('se') || tokens.includes('से');
+  const supplierFromCue = !supplier && (hasFromCue || hasPayablePhrase)
+    ? extractSupplierName(tokens, digitsPresent, db)
+    : null;
+  const supplierTarget = supplier || supplierFromCue;
+
+  // ---------- Supplier purchase (shopkeeper took/bought goods from supplier) ----------
+  if (product && numbers.length && hasFirstPerson && (hasTook || hasBought || f.add) && (supplierTarget || hasFromCue)) {
+    out.intent = 'add_stock';
+    if (supplier) out.supplierId = supplier.id;
+    else if (supplierFromCue) out.supplierName = supplierFromCue;
+    return out;
+  }
+
+  // ---------- Supplier payables (shopkeeper owes / pays a supplier) ----------
+  if ((hasPayablePhrase || (supplier && (f.pay || f.due || f.check || f.gave || numbers.length > 0)) || (hasFirstPerson && f.pay && !customer && !product))
+    && !(product && (f.add || f.sell) && !hasPayablePhrase)) {
+    if (supplier) out.supplierId = supplier.id;
+    else if (supplierFromCue) out.supplierName = supplierFromCue;
+    else if (!hasPayablePhrase && restUnknown.length) out.supplierName = pretty(restUnknown.slice(0, 2).map(stripSuffix).join(' '));
+    if (hasPayablePhrase && quantity) {
+      out.intent = 'payable_give';
+      out.amount = quantity;
+      return out;
+    }
+    if (supplier && (f.pay || f.gave) && quantity) {
+      out.intent = 'payable_payment';
+      out.amount = quantity;
+      return out;
+    }
+    if (hasFirstPerson && f.pay && quantity && (supplier || supplierFromCue || tokens.includes('them'))) {
+      out.intent = 'payable_payment';
+      out.amount = quantity;
+      return out;
+    }
+    if (supplier && (f.due || f.check)) {
+      out.intent = 'payable_check';
+      return out;
+    }
+    if (hasPayablePhrase && !quantity) {
+      out.intent = 'payable_give';
+      return out;
+    }
+  }
 
   // ---------- Credit ledger (khata) ----------
   const hasCurrency = tokens.some((t) => CURRENCY.some((c) => t === c || (c.length > 1 && t.startsWith(c))));
@@ -301,10 +379,7 @@ function analyse(tokens, rawText, db) {
   // ---------- Inventory ----------
   if (!product && restUnknown.length) out.productName = pretty(restUnknown.slice(0, 3).join(' '));
 
-  const hasTook = tokens.some((t) => TOOK_WORDS.has(t));
-  const hasBought = tokenHas(tokens, BOUGHT_STEMS);
-  const digitsPresent = numbers.length > 0;
-  const candidateName = !customer && restUnknown.length && nameable(restUnknown[0], digitsPresent)
+  const candidateName = !customer && !(hasFirstPerson && hasFromCue) && restUnknown.length && nameable(restUnknown[0], digitsPresent)
     ? pretty(stripSuffix(restUnknown[0]))
     : null;
   const saleWithPerson = Boolean(product && numbers.length && (customer || (candidateName && (hasTook || hasBought || f.sell))));
@@ -336,7 +411,7 @@ const FILLER_PREFIX = '(?:(?:oh|um|uh|ah|er|arey|अरे)\\s+)*';
 const REPAIR_WORDS = '(?:wait\\s+no|no\\s+wait|no\\s+no|sorry|actually|i\\s+mean|nahi\\s+nahi|nahi|matlab|galat|नहीं|सॉरी|मतलब|కాదు|సారీ)';
 const REPAIR_RE = new RegExp(`[\\s,]*${FILLER_PREFIX}(?:\\b${REPAIR_WORDS}\\b|नहीं|सॉरी|मतलब|కాదు|సారీ)[\\s,]*`, 'iu');
 const REPAIR_TEST_RE = new RegExp(`(?:\\b${REPAIR_WORDS}\\b|नहीं|सॉरी|मतलब|కాదు|సారీ)`, 'iu');
-const CLAUSE_SPLIT_RE = /\s*(?:,|;|—|\s+(?:and|aur|plus|or|మరియు|ఇంకా|மற்றும்|ಮತ್ತು|और|तथा)\s+)\s*/iu;
+const CLAUSE_SPLIT_RE = /\s*(?:,(?!\d)|;|—|\s+(?:and|aur|plus|or|మరియు|ఇంకా|மற்றும்|ಮತ್ತು|और|तथा)\s+)\s*/iu;
 const STOCK_WRITE_INTENTS = new Set(['add_stock', 'sell_stock', 'restock', 'set_stock']);
 
 export function hasCompoundOrRepairCue(rawText) {
@@ -426,11 +501,13 @@ function resolveRepairSegment(segmentText, db) {
  */
 export function parseBatchOffline(rawText, db) {
   const hasRepair = REPAIR_TEST_RE.test(rawText);
-  // Keep repair markers (including optional fillers like ", oh sorry") glued with spaces so they don't split into separate items.
-  const prepared = String(rawText || '').replace(
-    new RegExp(`[,\\s]*${FILLER_PREFIX}(${REPAIR_WORDS})[,\\s]*`, 'giu'),
-    ' $1 '
-  );
+  // Keep thousands separators intact (10,000 -> 10000) and repair markers glued with spaces before splitting clauses.
+  const prepared = String(rawText || '')
+    .replace(/(\d),(?=\d)/g, '$1')
+    .replace(
+      new RegExp(`[,\\s]*${FILLER_PREFIX}(${REPAIR_WORDS})[,\\s]*`, 'giu'),
+      ' $1 '
+    );
   const rawClauses = prepared.split(CLAUSE_SPLIT_RE).map((s) => s.trim()).filter(Boolean);
 
   if (rawClauses.length <= 1) {
@@ -456,8 +533,9 @@ export function parseBatchOffline(rawText, db) {
     }
   }
 
-  // Propagate customer across compound clauses (e.g., "Divya took 5 biscuit packets and owes 200 rupees")
+  // Propagate customer and supplier across compound clauses
   let activeCustomer = null;
+  let activeSupplier = null;
   for (const a of actions) {
     if (a.customerId || a.customerName) {
       activeCustomer = { customerId: a.customerId || null, customerName: a.customerName || null };
@@ -465,10 +543,16 @@ export function parseBatchOffline(rawText, db) {
       a.customerId = activeCustomer.customerId;
       a.customerName = activeCustomer.customerName;
     }
+    if (a.supplierId || a.supplierName) {
+      activeSupplier = { supplierId: a.supplierId || null, supplierName: a.supplierName || null };
+    } else if (activeSupplier && (PAYABLE_INTENTS.has(a.intent) || a.intent === 'add_stock')) {
+      a.supplierId = activeSupplier.supplierId;
+      a.supplierName = activeSupplier.supplierName;
+    }
   }
 
   const valid = actions.filter(
-    (a) => a.intent !== 'unknown' || a.productId || a.customerId || a.customerName
+    (a) => a.intent !== 'unknown' || a.productId || a.customerId || a.customerName || a.supplierId || a.supplierName
   );
   if (valid.length < 2) {
     if (hasRepair && actions.length) {

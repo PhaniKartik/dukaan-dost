@@ -106,11 +106,13 @@ export default function SettingsView({
             <span>{tr('speech_input')}</span>
             <b>
               <span className={sttReady ? 'ok' : 'bad'}>
-                {cloudStt && mediaRecSupported
-                  ? `${cloudStt} (${speechLang})`
-                  : srSupported
-                    ? `${tr('available')} (${speechLang})`
-                    : tr('unavailable')}
+                {srSupported && cloudStt && mediaRecSupported
+                  ? `${tr('available')} + ${cloudStt} fallback (${speechLang})`
+                  : cloudStt && mediaRecSupported
+                    ? `${cloudStt} (${speechLang})`
+                    : srSupported
+                      ? `${tr('available')} (${speechLang})`
+                      : tr('unavailable')}
               </span>
             </b>
           </li>

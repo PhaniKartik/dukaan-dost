@@ -36,7 +36,7 @@ export function seed() {
     { id: 't2', ts: now - 3 * hr, type: 'stock_sell', productId: 'biscuit', qty: 6, before: 66, after: 60, text: '6 biscuit packet beche' },
     { id: 't3', ts: now - 2 * hr, type: 'credit_give', customerId: 'lakshmi', amount: 200, before: 1000, after: 1200, text: 'Lakshmi ko 200 udhaar' },
   ];
-  return { products, customers, transactions, orders: [], version: 1 };
+  return { products, customers, suppliers: [], transactions, orders: [], version: 1 };
 }
 
 let cache = null;
@@ -45,6 +45,7 @@ export function load() {
   if (cache) return cache;
   try {
     cache = JSON.parse(fs.readFileSync(DB_FILE, 'utf8'));
+    if (!Array.isArray(cache.suppliers)) cache.suppliers = [];
   } catch {
     cache = seed();
     save(cache);

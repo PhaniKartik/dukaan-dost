@@ -8,11 +8,13 @@ const TX_META = {
   restock: (t) => ['🛒', '', `${fmt(t.qty)}`],
   credit_give: (t) => ['₹', 'out', `+₹${money(t.amount)}`],
   credit_pay: (t) => ['✓', '', `−₹${money(t.amount)}`],
+  payable_give: (t) => ['₹', 'out', `+₹${money(t.amount)}`],
+  payable_pay: (t) => ['✓', '', `−₹${money(t.amount)}`],
 };
 
 export default function HistoryView({ data, i18n, onUndo }) {
   const { tr, pname, unitL } = i18n;
-  const { transactions, products, customers } = data;
+  const { transactions, products, customers, suppliers = [] } = data;
   const todayStr = new Date().toDateString();
 
   return (
@@ -34,17 +36,24 @@ export default function HistoryView({ data, i18n, onUndo }) {
           transactions.map((t, idx) => {
             const p = products.find((x) => x.id === t.productId);
             const c = customers.find((x) => x.id === t.customerId);
+            const s = suppliers.find((x) => x.id === t.supplierId);
             const isCredit = t.type.startsWith('credit_');
+            const isPayable = t.type.startsWith('payable_');
+            const isLedger = isCredit || isPayable;
             const [icon, cls, delta] = TX_META[t.type] ? TX_META[t.type](t) : ['•', '', ''];
             const who = isCredit
               ? c
                 ? c.name
                 : t.customerName || t.customerId || ''
-              : p
-                ? pname(p)
-                : t.productId || '';
-            const takenBy = !isCredit ? c?.name || t.customerName || '' : '';
-            const unit = p && !isCredit ? ` ${unitL(p.unit)}` : '';
+              : isPayable
+                ? s
+                  ? s.name
+                  : t.supplierName || t.supplierId || ''
+                : p
+                  ? pname(p)
+                  : t.productId || '';
+            const takenBy = !isLedger ? c?.name || t.customerName || s?.name || t.supplierName || '' : '';
+            const unit = p && !isLedger ? ` ${unitL(p.unit)}` : '';
             const date = new Date(t.ts);
             const time = date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
             const day =

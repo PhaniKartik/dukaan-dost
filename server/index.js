@@ -61,6 +61,7 @@ function state(db) {
   return {
     products: db.products.map((p) => ({ ...p, low: isLow(p), suggest: suggestQty(p) })),
     customers: db.customers,
+    suppliers: db.suppliers || [],
     transactions: db.transactions.slice(-200).reverse(),
     orders: db.orders,
     ai: aiEnabled,

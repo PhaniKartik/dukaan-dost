@@ -67,6 +67,27 @@ const T = {
     ta: ' ({customer} புதிய வாடிக்கையாளர்)',
     kn: ' ({customer} ಹೊಸ ಗ್ರಾಹಕ)',
   },
+  confirm_payable_give: {
+    en: 'Record ₹{amount} payable to {supplier}?',
+    hi: '{supplier} को ₹{amount} देना लिख दूँ?',
+    te: '{supplier} కి ₹{amount} బాకీ రాయాలా?',
+    ta: '{supplier} க்கு ₹{amount} கொடுக்க வேண்டியதாக எழுதவா?',
+    kn: '{supplier} ಗೆ ₹{amount} ಕೊಡಬೇಕಾದ್ದನ್ನು ಬರೆಯಲೇ?',
+  },
+  confirm_payable_pay: {
+    en: 'Record ₹{amount} paid to {supplier}?',
+    hi: '{supplier} को ₹{amount} दिए लिख दूँ?',
+    te: '{supplier} కి ₹{amount} చెల్లించినట్లు రాయాలా?',
+    ta: '{supplier} க்கு ₹{amount} செலுத்தியதைப் பதிவு செய்யவா?',
+    kn: '{supplier} ಗೆ ₹{amount} ಪಾವತಿ ದಾಖಲಿಸಲೇ?',
+  },
+  new_supplier: {
+    en: ' ({supplier} is a new supplier)',
+    hi: ' ({supplier} नए सप्लायर हैं)',
+    te: ' ({supplier} కొత్త సప్లయర్)',
+    ta: ' ({supplier} புதிய சப்ளையர்)',
+    kn: ' ({supplier} ಹೊಸ ಪೂರೈಕೆದಾರರು)',
+  },
   done_stock: {
     en: 'Done! {product} is now {after} {unit}.',
     hi: 'हो गया! {product} अब {after} {unit} है।',
@@ -95,6 +116,13 @@ const T = {
     ta: 'எழுதிவிட்டேன். {customer} மொத்த பாக்கி ₹{balance}.',
     kn: 'ಬರೆದೆ. {customer} ಒಟ್ಟು ಬಾಕಿ ₹{balance}.',
   },
+  done_payable: {
+    en: 'Saved. You now owe {supplier} ₹{balance}.',
+    hi: 'लिख दिया। {supplier} को अब ₹{balance} देना बाकी है।',
+    te: 'రాశాను. {supplier} కి ఇప్పుడు మీరు ₹{balance} ఇవ్వాలి.',
+    ta: 'பதிவானது. {supplier} க்கு இப்போது ₹{balance} கொடுக்க வேண்டும்.',
+    kn: 'ಉಳಿಸಲಾಗಿದೆ. {supplier} ಗೆ ನೀವು ಈಗ ₹{balance} ಕೊಡಬೇಕು.',
+  },
   stock_info: {
     en: '{product}: {qty} {unit} left.',
     hi: '{product} {qty} {unit} बचा है।',
@@ -119,6 +147,23 @@ const T = {
   no_dues: {
     en: 'No pending credit.', hi: 'किसी का उधार बाकी नहीं है।', te: 'ఎవరి బాకీ లేదు.', ta: 'யாருக்கும் பாக்கி இல்லை.', kn: 'ಯಾರದೂ ಬಾಕಿ ಇಲ್ಲ.',
   },
+  payable_info: {
+    en: 'You owe {supplier} ₹{balance}.',
+    hi: '{supplier} को ₹{balance} देना बाकी है।',
+    te: '{supplier} కి మీరు ₹{balance} ఇవ్వాలి.',
+    ta: '{supplier} க்கு ₹{balance} கொடுக்க வேண்டும்.',
+    kn: '{supplier} ಗೆ ₹{balance} ಕೊಡಬೇಕು.',
+  },
+  payable_total: {
+    en: 'Total payable ₹{total} to {count} suppliers. Highest: {top}.',
+    hi: 'कुल देनदारी ₹{total}, {count} सप्लायरों को। सबसे ज़्यादा: {top}।',
+    te: 'మొత్తం చెల్లించాల్సింది ₹{total}, {count} సప్లయర్లు. ఎక్కువ: {top}.',
+    ta: 'மொத்த கொடுக்க வேண்டியது ₹{total}, {count} சப்ளையர்கள். அதிகம்: {top}.',
+    kn: 'ಒಟ್ಟು ಕೊಡಬೇಕಾದ್ದು ₹{total}, {count} ಪೂರೈಕೆದಾರರು. ಹೆಚ್ಚು: {top}.',
+  },
+  no_payables: {
+    en: 'No pending supplier dues.', hi: 'किसी सप्लायर को देना बाकी नहीं है।', te: 'సప్లయర్లకు బాకీ లేదు.', ta: 'சப்ளையர்களுக்கு பாக்கி இல்லை.', kn: 'ಪೂರೈಕೆದಾರರಿಗೆ ಬಾಕಿ ಇಲ್ಲ.',
+  },
   low_list: {
     en: 'Running low: {list}.', hi: 'कम स्टॉक: {list}।', te: 'తక్కువ స్టాక్: {list}.', ta: 'குறைந்த ஸ்டாக்: {list}.', kn: 'ಕಡಿಮೆ ಸ್ಟಾಕ್: {list}.',
   },
@@ -142,6 +187,21 @@ const T = {
     kn: '{customer} ಇನ್ನೂ ಖಾತೆಯಲ್ಲಿ ಇಲ್ಲ.',
   },
   ask_customer: { en: 'Which customer?', hi: 'किस ग्राहक का?', te: 'ఏ కస్టమర్?', ta: 'எந்த வாடிக்கையாளர்?', kn: 'ಯಾವ ಗ್ರಾಹಕ?' },
+  no_supplier: {
+    en: '{supplier} is not in your supplier list yet.',
+    hi: '{supplier} अभी सप्लायर लिस्ट में नहीं हैं।',
+    te: '{supplier} ఇంకా సప్లయర్ జాబితాలో లేరు.',
+    ta: '{supplier} இன்னும் சப்ளையர் பட்டியலில் இல்லை.',
+    kn: '{supplier} ಇನ್ನೂ ಪೂರೈಕೆದಾರರ ಪಟ್ಟಿಯಲ್ಲಿ ಇಲ್ಲ.',
+  },
+  ask_supplier: { en: 'Which supplier?', hi: 'किस सप्लायर को?', te: 'ఏ సప్లయర్?', ta: 'எந்த சப்ளையர்?', kn: 'ಯಾವ ಪೂರೈಕೆದಾರರು?' },
+  overpay_supplier: {
+    en: 'You owe {supplier} only ₹{balance}.',
+    hi: '{supplier} को सिर्फ़ ₹{balance} देना बाकी है।',
+    te: '{supplier} కి ₹{balance} మాత్రమే ఇవ్వాలి.',
+    ta: '{supplier} க்கு ₹{balance} மட்டுமே கொடுக்க வேண்டும்.',
+    kn: '{supplier} ಗೆ ₹{balance} ಮಾತ್ರ ಕೊಡಬೇಕು.',
+  },
   ask_amount: { en: 'How many rupees?', hi: 'कितने रुपये?', te: 'ఎన్ని రూపాయలు?', ta: 'எத்தனை ரூபாய்?', kn: 'ಎಷ್ಟು ರೂಪಾಯಿ?' },
   not_enough: {
     en: 'Only {qty} {unit} {product} left — can\'t sell {req}.',

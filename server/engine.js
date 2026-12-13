@@ -14,17 +14,18 @@ export const suggestQty = (p) => Math.max(p.threshold * 2 - p.qty, p.threshold);
 
 function mergeContext(parse, ctx, db) {
   if (!ctx) return parse;
-  const fresh = parse.intent !== 'unknown' && !parse.implicit && (parse.productId || parse.customerId) && ctx.ask !== 'intent';
+  const fresh = parse.intent !== 'unknown' && !parse.implicit && (parse.productId || parse.customerId || parse.supplierId) && ctx.ask !== 'intent';
   if (fresh) return parse; // the user started a brand-new command
   const merged = { ...parse };
-  for (const k of ['productId', 'productName', 'quantity', 'unit', 'customerId', 'customerName', 'amount']) {
+  for (const k of ['productId', 'productName', 'quantity', 'unit', 'customerId', 'customerName', 'supplierId', 'supplierName', 'amount']) {
     if (merged[k] === null || merged[k] === undefined) merged[k] = ctx[k] ?? null;
   }
   // A bare number answers whichever amount/quantity was asked for.
   if (ctx.ask === 'amount' && parse.amount == null && parse.quantity != null) merged.amount = parse.quantity;
   if (ctx.ask === 'quantity' && parse.quantity == null && parse.amount != null) merged.quantity = parse.amount;
   const keepCtxIntent = parse.intent === 'unknown' || parse.implicit
-    || (ctx.ask === 'customer' && parse.intent === 'credit_check');
+    || (ctx.ask === 'customer' && parse.intent === 'credit_check')
+    || (ctx.ask === 'supplier' && parse.intent === 'payable_check');
   if (keepCtxIntent && ctx.intent) merged.intent = ctx.intent;
   if (ctx.ask === 'customer' && !parse.customerId) {
     // We asked for a name, so read the answer as one ("Kamala", "Ravi Kumar"),
@@ -32,6 +33,14 @@ function mergeContext(parse, ctx, db) {
     const who = parseName(parse.text, db);
     merged.customerId = who?.customerId ?? null;
     merged.customerName = who?.customerName ?? null;
+    merged.productId = null;
+    merged.productName = null;
+    if (ctx.intent) merged.intent = ctx.intent;
+  }
+  if (ctx.ask === 'supplier' && !parse.supplierId) {
+    const who = parseName(parse.text, { ...db, customers: db.suppliers || [] });
+    merged.supplierId = who?.customerId ?? null;
+    merged.supplierName = who?.customerName ?? null;
     merged.productId = null;
     merged.productName = null;
     if (ctx.intent) merged.intent = ctx.intent;
@@ -45,17 +54,21 @@ const err = (message) => ({ kind: 'error', message });
 function describeAction(action, db, lang) {
   const p = db.products.find((x) => x.id === action.productId);
   const c = db.customers.find((x) => x.id === action.customerId);
+  const s = (db.suppliers || []).find((x) => x.id === action.supplierId);
   const pName = p ? localName(p, lang) : action.name || action.productId || '';
   const uLabel = p ? unitLabel(p.unit, lang) : unitLabel(action.unit || 'piece', lang);
   const cName = c ? c.name : action.customerName || '';
+  const sName = s ? s.name : action.supplierName || '';
   switch (action.type) {
-    case 'stock_add': return `${pName} +${fmt(action.qty)} ${uLabel}`;
+    case 'stock_add': return `${pName} +${fmt(action.qty)} ${uLabel}${sName ? ` (${sName})` : ''}`;
     case 'stock_sell': return `${pName} −${fmt(action.qty)} ${uLabel}${cName ? ` (${cName})` : ''}`;
     case 'stock_set': return `${pName} = ${fmt(action.qty)} ${uLabel}`;
     case 'product_create': return `+ ${pName} (${fmt(action.qty)} ${uLabel})`;
     case 'restock': return `🛒 ${pName} +${fmt(action.qty)} ${uLabel}`;
     case 'credit_give': return `${cName} +₹${money(action.amount)}`;
     case 'credit_pay': return `${cName} −₹${money(action.amount)}`;
+    case 'payable_give': return `${sName} +₹${money(action.amount)} payable`;
+    case 'payable_pay': return `${sName} −₹${money(action.amount)} paid`;
     default: return action.type;
   }
 }
@@ -91,22 +104,28 @@ function resolveBatch(parses, db, lang, corrections = []) {
   let view = null;
   let highlight = null;
 
-  // Carry customer context across items in the same batch (e.g. sell_stock -> credit_give)
+  // Carry customer/supplier context across items in the same batch (e.g. sell_stock -> credit_give, add_stock -> payable_give)
   let activeCust = null;
+  let activeSupp = null;
   const linkedParses = parses.map((p) => {
-    if (p.customerId || p.customerName) {
-      activeCust = { customerId: p.customerId || null, customerName: p.customerName || null };
-      return p;
+    let next = p;
+    if (next.customerId || next.customerName) {
+      activeCust = { customerId: next.customerId || null, customerName: next.customerName || null };
+    } else if (activeCust && ['credit_give', 'credit_payment', 'credit_check', 'sell_stock'].includes(next.intent)) {
+      next = { ...next, ...activeCust };
     }
-    if (activeCust && ['credit_give', 'credit_payment', 'credit_check', 'sell_stock'].includes(p.intent)) {
-      return { ...p, ...activeCust };
+    if (next.supplierId || next.supplierName) {
+      activeSupp = { supplierId: next.supplierId || null, supplierName: next.supplierName || null };
+    } else if (activeSupp && ['payable_give', 'payable_payment', 'payable_check', 'add_stock'].includes(next.intent)) {
+      next = { ...next, ...activeSupp };
     }
-    return p;
+    return next;
   });
 
-  // Track cumulative stock/credit changes across items in the same batch
+  // Track cumulative stock/credit/payable changes across items in the same batch
   const simQty = new Map(db.products.map((p) => [p.id, p.qty]));
   const simBal = new Map(db.customers.map((c) => [c.id, c.balance]));
+  const simPayable = new Map((db.suppliers || []).map((s) => [s.id, s.balance]));
 
   for (const p of linkedParses) {
     const r = resolve(p, db, lang);
@@ -138,6 +157,15 @@ function resolveBatch(parses, db, lang, corrections = []) {
       simBal.set(a.customerId, due - a.amount);
     } else if (a.type === 'credit_give' && a.customerId) {
       simBal.set(a.customerId, (simBal.get(a.customerId) ?? 0) + a.amount);
+    } else if (a.type === 'payable_pay' && a.supplierId) {
+      const due = simPayable.get(a.supplierId) ?? 0;
+      if (a.amount > due) {
+        const supp = (db.suppliers || []).find((x) => x.id === a.supplierId);
+        return err(t(lang, 'overpay_supplier', { supplier: supp.name, balance: money(due) }));
+      }
+      simPayable.set(a.supplierId, due - a.amount);
+    } else if (a.type === 'payable_give' && a.supplierId) {
+      simPayable.set(a.supplierId, (simPayable.get(a.supplierId) ?? 0) + a.amount);
     }
 
     actions.push(a);
@@ -215,6 +243,7 @@ export async function handleCommand(input, db, { aiParse, aiFirst = false } = {}
     || (['add_stock', 'sell_stock', 'set_stock', 'restock', 'check_stock'].includes(parse.intent) && !parse.productId)
     || (!input.context && ['add_stock', 'sell_stock', 'set_stock'].includes(parse.intent) && parse.quantity == null)
     || (!input.context && ['credit_give', 'credit_payment'].includes(parse.intent) && (!parse.customerId || parse.amount == null))
+    || (!input.context && ['payable_give', 'payable_payment'].includes(parse.intent) && (!parse.supplierId || parse.amount == null))
     || (!input.context && (parse.unknownCount || 0) > 0)
   );
 
@@ -252,11 +281,12 @@ export async function handleCommand(input, db, { aiParse, aiFirst = false } = {}
 export function resolve(parse, db, lang) {
   const product = db.products.find((p) => p.id === parse.productId) || null;
   const customer = db.customers.find((c) => c.id === parse.customerId) || null;
+  const supplier = (db.suppliers || []).find((s) => s.id === parse.supplierId) || null;
   const pName = product ? localName(product, lang) : parse.productName;
   const unit = product ? product.unit : (parse.unit || 'piece');
   const uLabel = unitLabel(unit, lang);
   const qty = parse.quantity;
-  const base = { intent: parse.intent, productId: product?.id || null, productName: parse.productName, quantity: qty, unit: parse.unit, customerId: customer?.id || null, customerName: parse.customerName, amount: parse.amount };
+  const base = { intent: parse.intent, productId: product?.id || null, productName: parse.productName, quantity: qty, unit: parse.unit, customerId: customer?.id || null, customerName: parse.customerName, supplierId: supplier?.id || null, supplierName: parse.supplierName, amount: parse.amount };
 
   switch (parse.intent) {
     case 'check_stock': {
@@ -297,6 +327,10 @@ export function resolve(parse, db, lang) {
         action.customerId = customer?.id || null;
         action.customerName = customer ? null : parse.customerName;
       }
+      if (type === 'stock_add' && (supplier || parse.supplierName)) {
+        action.supplierId = supplier?.id || null;
+        action.supplierName = supplier ? null : parse.supplierName;
+      }
       return {
         kind: 'confirm', message: t(lang, key, { ...vars, before: `${fmt(product.qty)} ${uLabel}` }), warning,
         risky: risky || type === 'stock_set', highlight: product.id,
@@ -330,6 +364,33 @@ export function resolve(parse, db, lang) {
       const total = owing.reduce((s, c) => s + c.balance, 0);
       return { kind: 'info', message: t(lang, 'due_total', { total: money(total), count: owing.length, top: `${owing[0].name} ₹${money(owing[0].balance)}` }), view: 'khata' };
     }
+    case 'payable_give': case 'payable_payment': {
+      const name = supplier ? supplier.name : parse.supplierName;
+      if (!name) return ask(t(lang, 'ask_supplier'), { ...base, ask: 'supplier' });
+      if (parse.intent === 'payable_payment' && !supplier) return err(t(lang, 'no_supplier', { supplier: name }));
+      const amount = parse.amount ?? parse.quantity;
+      if (amount == null) return ask(t(lang, 'ask_amount'), { ...base, ask: 'amount' });
+      if (!(amount > 0)) return err(t(lang, 'bad_qty'));
+      if (parse.intent === 'payable_payment' && amount > supplier.balance) {
+        return err(t(lang, 'overpay_supplier', { supplier: name, balance: money(supplier.balance) }));
+      }
+      const give = parse.intent === 'payable_give';
+      let message = t(lang, give ? 'confirm_payable_give' : 'confirm_payable_pay', { supplier: name, amount: money(amount) });
+      if (!supplier) message += t(lang, 'new_supplier', { supplier: name });
+      return {
+        kind: 'confirm', message, risky: !supplier || amount >= 5000 || parse.confidence < 0.7,
+        highlight: supplier?.id, view: 'khata',
+        action: { type: give ? 'payable_give' : 'payable_pay', supplierId: supplier?.id || null, supplierName: supplier ? null : name, amount, text: parse.text, source: parse.source },
+      };
+    }
+    case 'payable_check': {
+      if (supplier) return { kind: 'info', message: t(lang, 'payable_info', { supplier: supplier.name, balance: money(supplier.balance) }), highlight: supplier.id, view: 'khata' };
+      if (parse.supplierName) return { kind: 'info', message: t(lang, 'no_supplier', { supplier: parse.supplierName }), view: 'khata' };
+      const owed = (db.suppliers || []).filter((s) => s.balance > 0).sort((a, b) => b.balance - a.balance);
+      if (!owed.length) return { kind: 'info', message: t(lang, 'no_payables'), view: 'khata' };
+      const total = owed.reduce((s, x) => s + x.balance, 0);
+      return { kind: 'info', message: t(lang, 'payable_total', { total: money(total), count: owed.length, top: `${owed[0].name} ₹${money(owed[0].balance)}` }), view: 'khata' };
+    }
     case 'undo': {
       return { kind: 'undo' };
     }
@@ -361,11 +422,12 @@ export function resolve(parse, db, lang) {
 function slug(name, db) {
   const b = String(name).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '') || 'item';
   let id = b; let i = 2;
-  while (db.products.some((p) => p.id === id) || db.customers.some((c) => c.id === id)) id = `${b}-${i++}`;
+  while (db.products.some((p) => p.id === id) || db.customers.some((c) => c.id === id) || (db.suppliers || []).some((s) => s.id === id)) id = `${b}-${i++}`;
   return id;
 }
 
 export function applyAction(action, lang, db, { skipSave = false, batchId = null } = {}) {
+  if (!Array.isArray(db.suppliers)) db.suppliers = [];
   const tx = { id: uid('t'), ts: Date.now(), type: action.type, text: action.text || '', source: action.source || 'voice' };
   if (batchId) tx.batchId = batchId;
   let message;
@@ -386,6 +448,10 @@ export function applyAction(action, lang, db, { skipSave = false, batchId = null
       if (action.type === 'stock_sell') {
         if (action.customerId) tx.customerId = action.customerId;
         if (action.customerName) tx.customerName = action.customerName;
+      }
+      if (action.type === 'stock_add') {
+        if (action.supplierId) tx.supplierId = action.supplierId;
+        if (action.supplierName) tx.supplierName = action.supplierName;
       }
       message = t(lang, 'done_stock', { product: localName(product, lang), after: fmt(after), unit: unitLabel(product.unit, lang) });
       if (action.type === 'stock_sell' && isLow(product)) message += t(lang, 'low_warn', { product: localName(product, lang) });
@@ -428,6 +494,26 @@ export function applyAction(action, lang, db, { skipSave = false, batchId = null
       message = t(lang, 'done_credit', { customer: c.name, balance: money(after) });
       break;
     }
+    case 'payable_give': case 'payable_pay': {
+      let s = db.suppliers.find((x) => x.id === action.supplierId);
+      if (!s) {
+        if (!action.supplierName) throw new Error('Unknown supplier');
+        const full = String(action.supplierName).trim();
+        const first = full.split(/\s+/)[0].toLowerCase();
+        const aliases = [full.toLowerCase()];
+        if (first !== aliases[0] && first.length >= 3 && !db.suppliers.some((x) => [x.name, ...(x.aliases || [])].some((a) => String(a).toLowerCase() === first))) aliases.push(first);
+        s = { id: slug(full, db), name: full, balance: 0, aliases };
+        db.suppliers.push(s);
+        tx.createdSupplier = true;
+      }
+      const amt = Number(action.amount);
+      const before = s.balance;
+      const after = action.type === 'payable_give' ? before + amt : Math.max(0, before - amt);
+      s.balance = after;
+      Object.assign(tx, { supplierId: s.id, amount: amt, before, after });
+      message = t(lang, 'done_payable', { supplier: s.name, balance: money(after) });
+      break;
+    }
     default:
       throw new Error(`Unknown action ${action.type}`);
   }
@@ -440,9 +526,11 @@ export function applyBatch(actions, lang, db) {
   if (!Array.isArray(actions) || !actions.length) throw new Error('No actions provided');
   if (actions.length === 1) return applyAction(actions[0], lang, db);
 
-  // Pre-validate cumulative stock/credit constraints so partial failure never mutates db
+  if (!Array.isArray(db.suppliers)) db.suppliers = [];
+  // Pre-validate cumulative stock/credit/payable constraints so partial failure never mutates db
   const simQty = new Map(db.products.map((p) => [p.id, p.qty]));
   const simBal = new Map(db.customers.map((c) => [c.id, c.balance]));
+  const simPayable = new Map(db.suppliers.map((s) => [s.id, s.balance]));
   for (const a of actions) {
     if (a.type === 'stock_sell' && a.productId) {
       const avail = simQty.get(a.productId) ?? 0;
@@ -458,17 +546,27 @@ export function applyBatch(actions, lang, db) {
       simBal.set(a.customerId, Math.max(0, due - Number(a.amount)));
     } else if (a.type === 'credit_give' && a.customerId) {
       simBal.set(a.customerId, (simBal.get(a.customerId) ?? 0) + Number(a.amount));
+    } else if (a.type === 'payable_pay' && a.supplierId) {
+      const due = simPayable.get(a.supplierId) ?? 0;
+      simPayable.set(a.supplierId, Math.max(0, due - Number(a.amount)));
+    } else if (a.type === 'payable_give' && a.supplierId) {
+      simPayable.set(a.supplierId, (simPayable.get(a.supplierId) ?? 0) + Number(a.amount));
     }
   }
 
   const batchId = uid('b');
   const results = actions.map((a) => applyAction(a, lang, db, { skipSave: true, batchId }));
-  // Link any stock_sell transactions in this batch to customers created or matched in the same batch
+  // Link any stock_sell / stock_add transactions in this batch to customers/suppliers created or matched in the same batch
   for (const r of results) {
     if (r.tx?.customerName && !r.tx.customerId) {
       const target = String(r.tx.customerName).toLowerCase();
       const matched = db.customers.find((c) => c.name.toLowerCase() === target);
       if (matched) r.tx.customerId = matched.id;
+    }
+    if (r.tx?.supplierName && !r.tx.supplierId) {
+      const target = String(r.tx.supplierName).toLowerCase();
+      const matched = db.suppliers.find((s) => s.name.toLowerCase() === target);
+      if (matched) r.tx.supplierId = matched.id;
     }
   }
   save(db);
@@ -484,9 +582,11 @@ export function applyBatch(actions, lang, db) {
 export function describeTx(tx, db, lang) {
   const p = db.products.find((x) => x.id === tx.productId);
   const c = db.customers.find((x) => x.id === tx.customerId);
-  const sign = { stock_add: '+', stock_sell: '−', stock_set: '=', product_create: '+', restock: '🛒 ', credit_give: '+₹', credit_pay: '−₹' }[tx.type] || '';
+  const s = (db.suppliers || []).find((x) => x.id === tx.supplierId);
+  const sign = { stock_add: '+', stock_sell: '−', stock_set: '=', product_create: '+', restock: '🛒 ', credit_give: '+₹', credit_pay: '−₹', payable_give: '+₹', payable_pay: '−₹' }[tx.type] || '';
   if (tx.type.startsWith('credit_') && c) return `${c.name} ${sign}${money(tx.amount)}`;
-  const who = c ? c.name : tx.customerName || '';
+  if (tx.type.startsWith('payable_') && s) return `${s.name} ${sign}${money(tx.amount)}`;
+  const who = c ? c.name : s ? s.name : tx.customerName || tx.supplierName || '';
   const base = `${p ? localName(p, lang) : tx.productId} ${sign}${fmt(tx.qty)} ${p ? unitLabel(p.unit, lang) : ''}`.trim();
   return who ? `${base} (${who})` : base;
 }
@@ -494,12 +594,17 @@ export function describeTx(tx, db, lang) {
 function revertOneTx(tx, db) {
   const p = db.products.find((x) => x.id === tx.productId);
   const c = db.customers.find((x) => x.id === tx.customerId);
+  const s = (db.suppliers || []).find((x) => x.id === tx.supplierId);
   if (tx.type === 'product_create') db.products = db.products.filter((x) => x.id !== tx.productId);
   else if (tx.type === 'restock') db.orders = db.orders.filter((o) => o.id !== tx.orderId);
   else if (p && tx.before !== undefined) p.qty = tx.before;
   if (tx.type.startsWith('credit_') && c) {
     if (tx.createdCustomer) db.customers = db.customers.filter((x) => x.id !== c.id);
     else c.balance = tx.before;
+  }
+  if (tx.type.startsWith('payable_') && s) {
+    if (tx.createdSupplier) db.suppliers = db.suppliers.filter((x) => x.id !== s.id);
+    else s.balance = tx.before;
   }
 }
 

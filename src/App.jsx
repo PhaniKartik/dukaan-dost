@@ -48,6 +48,7 @@ export default function App() {
   const [data, setData] = useState({
     products: [],
     customers: [],
+    suppliers: [],
     transactions: [],
     orders: [],
     ai: false,
@@ -170,9 +171,17 @@ export default function App() {
         }
       },
       onProcessing: () => setOrb({ mode: 'thinking', status: cur.tr('thinking') }),
+      onFallback: () => setOrb({ mode: 'listening', status: cur.tr('listening') }),
       onInterim: (t) => setOrb({ mode: 'listening', status: `“${t}”` }),
     });
     if (r.error) {
+      if (r.error === 'cloud-stt-error') {
+        chimeError();
+        addBubble(r.detail || 'Cloud speech recognition failed.', 'bot', 'error');
+        setOrb({ mode: 'idle', status: cur.tr('tap_to_speak') });
+        showTranscriptEditor('');
+        return null;
+      }
       const key =
         {
           'not-allowed': 'mic_blocked',
@@ -187,7 +196,7 @@ export default function App() {
       return null;
     }
     return r;
-  }, [showTranscriptEditor]);
+  }, [addBubble, showTranscriptEditor]);
 
   const applyProposalRef = useRef(null);
   const cancelProposalRef = useRef(null);
@@ -305,7 +314,7 @@ export default function App() {
           : { action: proposal.action || proposal.actions?.[0], lang: cur.code };
       const r = await api('/api/apply', payload);
       setData(r.state);
-      triggerFlash(r.tx?.productId || r.tx?.customerId);
+      triggerFlash(r.tx?.productId || r.tx?.customerId || r.tx?.supplierId);
       if (r.ok) {
         chimeSaved();
         showToast(cur.tr('saved'), true);
@@ -575,6 +584,7 @@ export default function App() {
         {view === 'khata' && (
           <KhataView
             customers={data.customers}
+            suppliers={data.suppliers || []}
             transactions={data.transactions}
             products={data.products}
             i18n={i18n}
@@ -689,6 +699,7 @@ export default function App() {
         modal={formModal}
         products={data.products}
         customers={data.customers}
+        suppliers={data.suppliers || []}
         i18n={i18n}
         onClose={() => setFormModal(null)}
         onSubmit={handleManualSubmit}

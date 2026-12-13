@@ -8,19 +8,26 @@ const TITLES = {
   check_stock: 'manual_check',
   credit_give: 'give_credit',
   credit_payment: 'take_payment',
+  payable_give: 'add_payable',
+  payable_payment: 'pay_supplier',
 };
 
-function ManualFormContent({ kind, preset, products, customers, i18n, onClose, onSubmit, onSaveThreshold }) {
+function ManualFormContent({ kind, preset, products, customers, suppliers = [], i18n, onClose, onSubmit, onSaveThreshold }) {
   const { tr, pname, unitL } = i18n;
   const isThreshold = kind === 'threshold';
   const thresholdProduct = isThreshold ? products.find((p) => p.id === preset?.productId) : null;
   const isCredit = kind.startsWith('credit');
-  const filteredCustomers = customers.filter((c) => kind === 'credit_give' || c.balance > 0);
+  const isPayable = kind.startsWith('payable');
+  const isPartyLedger = isCredit || isPayable;
+  const partyList = isPayable ? suppliers : customers;
+  const allowNewParty = kind === 'credit_give' || kind === 'payable_give';
+  const filteredParties = partyList.filter((c) => allowNewParty || c.balance > 0);
+  const presetPartyId = isPayable ? preset?.supplierId : preset?.customerId;
 
   const defaultCustomerId =
-    preset?.customerId && filteredCustomers.some((c) => c.id === preset.customerId)
-      ? preset.customerId
-      : filteredCustomers[0]?.id || (kind === 'credit_give' ? '__new' : '');
+    presetPartyId && filteredParties.some((c) => c.id === presetPartyId)
+      ? presetPartyId
+      : filteredParties[0]?.id || (allowNewParty ? '__new' : '');
 
   const defaultProductId =
     preset?.productId && products.some((p) => p.id === preset.productId)
@@ -49,18 +56,25 @@ function ManualFormContent({ kind, preset, products, customers, i18n, onClose, o
       return;
     }
     let structured;
-    if (isCredit) {
+    if (isPartyLedger) {
       const trimmed = customerName.trim();
       if (customerId === '__new' && !trimmed) {
         newCustomerRef.current?.focus();
         return;
       }
-      structured = {
-        intent: kind,
-        customerId: customerId === '__new' ? null : customerId,
-        customerName: customerId === '__new' ? trimmed : null,
-        amount: Number(amount),
-      };
+      structured = isPayable
+        ? {
+            intent: kind,
+            supplierId: customerId === '__new' ? null : customerId,
+            supplierName: customerId === '__new' ? trimmed : null,
+            amount: Number(amount),
+          }
+        : {
+            intent: kind,
+            customerId: customerId === '__new' ? null : customerId,
+            customerName: customerId === '__new' ? trimmed : null,
+            amount: Number(amount),
+          };
     } else if (productId === '__new') {
       const trimmed = itemName.trim();
       if (!trimmed) {
@@ -112,20 +126,20 @@ function ManualFormContent({ kind, preset, products, customers, i18n, onClose, o
               onChange={(e) => setThresholdVal(e.target.value)}
             />
           </>
-        ) : isCredit ? (
+        ) : isPartyLedger ? (
           <>
-            <label htmlFor="fCustomer">{tr('customer')}</label>
+            <label htmlFor="fCustomer">{tr(isPayable ? 'supplier' : 'customer')}</label>
             <select
               id="fCustomer"
               value={customerId}
               onChange={(e) => setCustomerId(e.target.value)}
             >
-              {filteredCustomers.map((c) => (
+              {filteredParties.map((c) => (
                 <option key={c.id} value={c.id}>
                   {c.name} — ₹{money(c.balance)}
                 </option>
               ))}
-              {kind === 'credit_give' && <option value="__new">{tr('new_customer')}</option>}
+              {allowNewParty && <option value="__new">{tr(isPayable ? 'new_supplier' : 'new_customer')}</option>}
             </select>
             {customerId === '__new' && (
               <div>
@@ -216,6 +230,7 @@ export default function ManualFormModal({
   modal,
   products,
   customers,
+  suppliers = [],
   i18n,
   onClose,
   onSubmit,
@@ -233,11 +248,12 @@ export default function ManualFormModal({
       }}
     >
       <ManualFormContent
-        key={`${modal.kind}-${modal.preset?.productId || modal.preset?.customerId || ''}`}
+        key={`${modal.kind}-${modal.preset?.productId || modal.preset?.customerId || modal.preset?.supplierId || ''}`}
         kind={modal.kind}
         preset={modal.preset}
         products={products}
         customers={customers}
+        suppliers={suppliers}
         i18n={i18n}
         onClose={onClose}
         onSubmit={onSubmit}
