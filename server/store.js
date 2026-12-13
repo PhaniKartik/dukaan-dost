@@ -11,7 +11,7 @@ const P = (id, unit, qty, threshold, names, aliases) => ({ id, name: names.en, n
 export function seed() {
   const now = Date.now();
   const products = [
-    P('rice', 'bag', 24, 10, { en: 'Rice', hi: 'चावल', te: 'బియ్యం', ta: 'அரிசி', kn: 'ಅಕ್ಕಿ' }, ['rice', 'chawal', 'chaawal', 'chaval', 'biyyam', 'biyam', 'arisi', 'akki']),
+    P('rice', 'bag', 24, 10, { en: 'Rice', hi: 'चावल', te: 'బియ్యం', ta: 'அரிசி', kn: 'ಅಕ್ಕಿ' }, ['rice', 'rise', 'chawal', 'chaawal', 'chaval', 'biyyam', 'biyam', 'arisi', 'akki']),
     P('sugar', 'kg', 40, 15, { en: 'Sugar', hi: 'चीनी', te: 'చక్కెర', ta: 'சர்க்கரை', kn: 'ಸಕ್ಕರೆ' }, ['sugar', 'cheeni', 'chini', 'shakkar', 'शक्कर', 'chakkera', 'panchadara', 'పంచదార', 'sakkarai', 'sakkare']),
     P('oil', 'packet', 30, 10, { en: 'Cooking Oil', hi: 'तेल', te: 'నూనె', ta: 'எண்ணெய்', kn: 'ಎಣ್ಣೆ' }, ['oil', 'tel', 'tael', 'nune', 'noone', 'ennai', 'enne', 'ऑयल', 'ఆయిల్']),
     P('biscuit', 'packet', 60, 20, { en: 'Biscuits', hi: 'बिस्कुट', te: 'బిస్కెట్లు', ta: 'பிஸ்கட்', kn: 'ಬಿಸ್ಕತ್' }, ['biscuit', 'biskut', 'biscut', 'बिस्किट', 'బిస్కెట్', 'బిస్కట్', 'ಬಿಸ್ಕೆಟ್']),

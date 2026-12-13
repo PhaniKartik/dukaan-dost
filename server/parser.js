@@ -331,7 +331,7 @@ function analyse(tokens, rawText, db) {
 
 // ------------------------------------------------------------------ compound & self-corrections
 const FILLER_PREFIX = '(?:(?:oh|um|uh|ah|er|arey|अरे)\\s+)*';
-const REPAIR_WORDS = '(?:wait\\s+no|no\\s+wait|sorry|actually|i\\s+mean|nahi\\s+nahi|nahi|matlab|galat|नहीं|सॉरी|मतलब|కాదు|సారీ)';
+const REPAIR_WORDS = '(?:wait\\s+no|no\\s+wait|no\\s+no|sorry|actually|i\\s+mean|nahi\\s+nahi|nahi|matlab|galat|नहीं|सॉरी|मतलब|కాదు|సారీ)';
 const REPAIR_RE = new RegExp(`[\\s,]*${FILLER_PREFIX}(?:\\b${REPAIR_WORDS}\\b|नहीं|सॉरी|मतलब|కాదు|సారీ)[\\s,]*`, 'iu');
 const REPAIR_TEST_RE = new RegExp(`(?:\\b${REPAIR_WORDS}\\b|नहीं|सॉरी|मतलब|కాదు|సారీ)`, 'iu');
 const CLAUSE_SPLIT_RE = /\s*(?:,|;|—|\s+(?:and|aur|plus|or|మరియు|ఇంకా|மற்றும்|ಮತ್ತು|और|तथा)\s+)\s*/iu;

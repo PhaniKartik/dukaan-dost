@@ -440,3 +440,20 @@ test('filler + repair (", oh sorry 6 biscuit packets") resolves offline and with
   assert.equal(r.actions[1].amount, 200);
   assert.ok(r.corrections.some((c) => c.includes('5') && c.includes('6')));
 });
+
+test('"no no" self-correction + misheard "rise" -> rice resolves offline', async () => {
+  const r = await handleCommand(
+    { text: 'Divya has bought 10 biscuit packets no no 20 rise bags and she owes me Rs 1000', lang: 'en' },
+    seed()
+  );
+  assert.equal(r.kind, 'confirm');
+  assert.equal(r.actions.length, 2);
+  assert.equal(r.actions[0].type, 'stock_sell');
+  assert.equal(r.actions[0].productId, 'rice');
+  assert.equal(r.actions[0].qty, 20);
+  assert.equal(r.actions[0].customerName, 'Divya');
+  assert.equal(r.actions[1].type, 'credit_give');
+  assert.equal(r.actions[1].customerName, 'Divya');
+  assert.equal(r.actions[1].amount, 1000);
+  assert.ok(r.corrections.some((c) => c.includes('Biscuits') && c.includes('Rice')));
+});
