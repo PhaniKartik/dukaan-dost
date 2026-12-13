@@ -1,5 +1,6 @@
-// Primary AI NLU engine using Google Gemini when GEMINI_API_KEY (or GOOGLE_API_KEY)
-// is configured. The offline rule parser (parser.js) acts as the instant backup.
+// Confidence-gated AI fallback NLU engine using Google Gemini when GEMINI_API_KEY
+// (or GOOGLE_API_KEY) is configured. Simple high-confidence commands run locally
+// via parser.js; low-confidence, compound, or self-corrected speech escalates here.
 import { GoogleGenAI } from '@google/genai';
 
 try { process.loadEnvFile?.(); } catch { /* .env is optional */ }

@@ -275,6 +275,7 @@ function analyse(tokens, rawText, db) {
 
   // ---------- Credit ledger (khata) ----------
   const hasCurrency = tokens.some((t) => CURRENCY.some((c) => t === c || (c.length > 1 && t.startsWith(c))));
+  const hasCreditMishear = hasCurrency && tokens.some((t) => CREDIT_MISHEAR.has(t));
   const creditish = f.credit || f.pay || f.due || (hasCurrency && !product && !f.add && !f.sell && !f.order && !f.set) || (customer && (f.gave || numbers.length > 0) && !product);
   if (creditish && !(product && (f.add || f.sell) && !f.credit && !f.pay)) {
     const amount = quantity;
@@ -284,7 +285,8 @@ function analyse(tokens, rawText, db) {
     out.customerName = newName;
     out.amount = amount;
     if (f.pay || (f.gave && !f.credit && cust)) out.intent = 'credit_payment';
-    else if ((f.credit || (f.due && !f.check) || (hasCurrency && !f.check)) && amount) out.intent = 'credit_give';
+    else if ((f.credit || ((f.due || hasCreditMishear) && !f.check) || (hasCurrency && (cust || newName) && !f.check)) && amount) out.intent = 'credit_give';
+    else if (hasCurrency && !f.check && amount) { out.intent = 'unknown'; out.confidence = 0.5; return out; } // ask: credit or payment?
     else if (f.due || f.check || f.credit) out.intent = 'credit_check';
     else if (cust && amount) { out.intent = 'credit_give'; out.confidence = 0.6; }
     if (out.intent !== 'unknown') return out;
@@ -449,7 +451,8 @@ export function parseBatchOffline(rawText, db) {
   for (const a of actions) {
     if (a.customerId || a.customerName) {
       activeCustomer = { customerId: a.customerId || null, customerName: a.customerName || null };
-    } else if (activeCustomer && (CREDIT_INTENTS.has(a.intent) || a.intent === 'sell_stock')) {
+    } else if (activeCustomer && (CREDIT_INTENTS.has(a.intent) || a.intent === 'sell_stock' || a.amount != null)) {
+      if (a.intent === 'unknown' && a.amount != null) a.intent = 'credit_give';
       a.customerId = activeCustomer.customerId;
       a.customerName = activeCustomer.customerName;
     }

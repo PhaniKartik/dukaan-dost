@@ -395,3 +395,19 @@ test('confidence-gated hybrid skips AI on high-confidence commands and escalates
   assert.equal(compound.meta.engine, 'ai');
   assert.equal(compound.meta.mode, 'fallback');
 });
+
+test('contextual prompts for bare currency/number and clean unknown error message', async () => {
+  const unk = await handleCommand({ text: 'blah blah random noise', lang: 'en' }, seed());
+  assert.equal(unk.kind, 'error');
+  assert.doesNotMatch(unk.message, /20 rice bags/);
+
+  const bareMoney = await handleCommand({ text: '200 rupees', lang: 'en' }, seed());
+  assert.equal(bareMoney.kind, 'ask');
+  assert.equal(bareMoney.choices.length, 2);
+  assert.deepEqual(bareMoney.choices.map((c) => c.intent), ['credit_give', 'credit_payment']);
+
+  const bareNum = await handleCommand({ text: '25', lang: 'en' }, seed());
+  assert.equal(bareNum.kind, 'ask');
+  assert.equal(bareNum.choices.length, 3);
+  assert.deepEqual(bareNum.choices.map((c) => c.intent), ['add_stock', 'sell_stock', 'credit_give']);
+});
