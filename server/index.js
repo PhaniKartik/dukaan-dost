@@ -5,8 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { load, reset, save } from './store.js';
 import { handleCommand, applyAction, applyBatch, undoLast, isLow, suggestQty } from './engine.js';
-import { aiEnabled, aiParse, aiProviderLabel, geminiEnabled } from './ai.js';
-import { wisprEnabled, wisprStt } from './wispr.js';
+import { aiEnabled, aiParse, aiProviderLabel, aiTranscribe, geminiEnabled } from './ai.js';
 import { t } from './i18n.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -56,6 +55,8 @@ function readRawBody(req, maxBytes = 5_000_000) {
   });
 }
 
+const sttProvider = geminiEnabled ? 'gemini' : 'webspeech';
+
 function state(db) {
   return {
     products: db.products.map((p) => ({ ...p, low: isLow(p), suggest: suggestQty(p) })),
@@ -63,7 +64,8 @@ function state(db) {
     transactions: db.transactions.slice(-200).reverse(),
     orders: db.orders,
     ai: aiEnabled,
-    wispr: wisprEnabled,
+    stt: geminiEnabled,
+    sttProvider,
     gemini: geminiEnabled,
     aiProvider: aiProviderLabel,
   };
@@ -110,7 +112,8 @@ const server = http.createServer(async (req, res) => {
   try {
     if (key === 'POST /api/stt') {
       const buf = await readRawBody(req);
-      const out = await wisprStt(buf, url.searchParams.get('lang') || 'en-IN', load());
+      const lang = url.searchParams.get('lang') || 'en-IN';
+      const out = await aiTranscribe(buf, req.headers['content-type'], lang, load());
       return send(res, 200, { text: out.text, detectedLanguage: out.detectedLanguage });
     }
     if (routes[key]) {
@@ -149,5 +152,5 @@ const server = http.createServer(async (req, res) => {
 });
 
 server.listen(PORT, () => {
-  console.log(`Dukaan Dost running on http://localhost:${PORT}  (Wispr STT: ${wisprEnabled ? 'on' : 'off - Web Speech backup'} | NLU: ${aiEnabled ? `Hybrid (Offline high-confidence + ${aiProviderLabel} fallback)` : 'Offline rules'})`);
+  console.log(`Dukaan Dost running on http://localhost:${PORT}  (STT: ${sttProvider} | NLU: ${aiEnabled ? `Hybrid (Offline high-confidence + ${aiProviderLabel} fallback)` : 'Offline rules'})`);
 });

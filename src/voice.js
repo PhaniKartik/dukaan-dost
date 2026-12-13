@@ -1,6 +1,6 @@
 // Browser voice I/O:
-// - Primary STT (when WISPR_API_KEY is configured): Wispr Flow API via 16kHz mono PCM WAV + VAD.
-// - Backup STT (offline / no Wispr key / fallback): Web Speech API.
+// - Primary STT (when GEMINI_API_KEY is configured): Gemini Audio STT via MediaRecorder + VAD.
+// - Backup STT (offline / no Gemini key / fallback): Web Speech API.
 // - TTS: browser speechSynthesis.
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 export const srSupported = Boolean(SR);
@@ -37,53 +37,7 @@ function pickMimeType() {
   return candidates.find((t) => MediaRecorder.isTypeSupported?.(t)) || '';
 }
 
-function encodeWav16kMono(samples) {
-  const sampleRate = 16000;
-  const buf = new ArrayBuffer(44 + samples.length * 2);
-  const view = new DataView(buf);
-  const writeStr = (offset, str) => {
-    for (let i = 0; i < str.length; i++) view.setUint8(offset + i, str.charCodeAt(i));
-  };
-  writeStr(0, 'RIFF');
-  view.setUint32(4, 36 + samples.length * 2, true);
-  writeStr(8, 'WAVE');
-  writeStr(12, 'fmt ');
-  view.setUint32(16, 16, true); // PCM chunk size
-  view.setUint16(20, 1, true); // PCM format
-  view.setUint16(22, 1, true); // mono
-  view.setUint32(24, sampleRate, true);
-  view.setUint32(28, sampleRate * 2, true);
-  view.setUint16(32, 2, true);
-  view.setUint16(34, 16, true);
-  writeStr(36, 'data');
-  view.setUint32(40, samples.length * 2, true);
-  let offset = 44;
-  for (let i = 0; i < samples.length; i++, offset += 2) {
-    const s = Math.max(-1, Math.min(1, samples[i]));
-    view.setInt16(offset, s < 0 ? s * 0x8000 : s * 0x7fff, true);
-  }
-  return new Blob([buf], { type: 'audio/wav' });
-}
-
-async function blobToWav16kMono(blob) {
-  const Ctx = window.AudioContext || window.webkitAudioContext;
-  const ctx = new Ctx();
-  try {
-    const decoded = await ctx.decodeAudioData(await blob.arrayBuffer());
-    const targetLen = Math.max(1, Math.ceil(decoded.duration * 16000));
-    const offline = new OfflineAudioContext(1, targetLen, 16000);
-    const src = offline.createBufferSource();
-    src.buffer = decoded;
-    src.connect(offline.destination);
-    src.start(0);
-    const rendered = await offline.startRendering();
-    return encodeWav16kMono(rendered.getChannelData(0));
-  } finally {
-    ctx.close().catch(() => {});
-  }
-}
-
-function listenWithWispr(speechLang, { onInterim, onLevel, onProcessing, silenceMs = 2600 } = {}) {
+function listenWithCloudStt(speechLang, { sttProvider = 'gemini', onInterim, onLevel, onProcessing, silenceMs = 2600 } = {}) {
   return new Promise(async (resolve) => {
     aborted = false;
     let stream;
@@ -193,20 +147,19 @@ function listenWithWispr(speechLang, { onInterim, onLevel, onProcessing, silence
       else if (onInterim) onInterim('…');
 
       try {
-        const wavBlob = await blobToWav16kMono(rawBlob);
         const res = await fetch(`/api/stt?lang=${encodeURIComponent(speechLang)}`, {
           method: 'POST',
-          headers: { 'Content-Type': 'audio/wav' },
-          body: wavBlob,
+          headers: { 'Content-Type': rawBlob.type || 'audio/webm' },
+          body: rawBlob,
         });
         const json = await res.json().catch(() => ({}));
         if (!res.ok) throw new Error(json.error || `STT HTTP ${res.status}`);
         const text = String(json.text || '').trim();
         if (!text) return done({ error: 'no-speech' });
-        return done({ text, confidence: 1, alternatives: [], source: 'wispr' });
+        return done({ text, confidence: 1, alternatives: [], source: sttProvider });
       } catch (err) {
-        console.warn('[wispr-stt] failed:', err.message);
-        return done({ error: 'wispr-stt-failed' });
+        console.warn(`[${sttProvider}-stt] failed:`, err.message);
+        return done({ error: 'cloud-stt-failed' });
       }
     };
 
@@ -348,18 +301,19 @@ function listenWithWebSpeech(speechLang, { onInterim, continuous = true, silence
 }
 
 /**
- * Listen for speech. Uses Wispr Flow STT when preferWispr is enabled, falling
- * back to Web Speech API if Wispr is unavailable or fails.
+ * Listen for speech. Uses Gemini Audio STT when configured, falling back to
+ * Web Speech API if cloud STT is unavailable or fails.
  */
 export async function listen(speechLang, opts = {}) {
-  const { preferWispr = false, onLevel, ...rest } = opts;
-  if (preferWispr && mediaRecSupported) {
-    const r = await listenWithWispr(speechLang, {
+  const { sttProvider = null, onLevel, ...rest } = opts;
+  if (sttProvider && sttProvider !== 'webspeech' && mediaRecSupported) {
+    const r = await listenWithCloudStt(speechLang, {
       ...rest,
+      sttProvider,
       onLevel,
       silenceMs: rest.continuous === false ? 900 : rest.silenceMs || 2600,
     });
-    if (r.error !== 'wispr-stt-failed') return r;
+    if (r.error !== 'cloud-stt-failed') return r;
   }
   if (!SR) return { error: 'unsupported' };
   if (onLevel) startMeter(onLevel);

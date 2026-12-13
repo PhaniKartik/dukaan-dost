@@ -125,3 +125,42 @@ export async function aiParse(text, db) {
   }
   return { actions, corrections, provider: 'gemini' };
 }
+
+export async function aiTranscribe(audioBuffer, mimeType = 'audio/webm', langCode = 'en-IN', db = null) {
+  if (!geminiClient) throw new Error('Gemini API key not configured');
+  const cleanMime = String(mimeType || 'audio/webm').split(';')[0].trim() || 'audio/webm';
+  const products = (db?.products || []).map((p) => p.name).filter(Boolean).join(', ');
+  const customers = (db?.customers || []).map((c) => c.name).filter(Boolean).join(', ');
+
+  const prompt = [
+    `Transcribe the Indian shopkeeper's spoken audio accurately in one clean line (preferred locale: ${langCode}).`,
+    'The speaker may mix English with Hindi, Telugu, Tamil, or Kannada.',
+    'Remove verbal fillers ("um", "uh"), keep numbers as digits, and preserve self-corrections naturally so downstream NLU can resolve them.',
+    products ? `Known shop items: ${products}.` : '',
+    customers ? `Known customers: ${customers}.` : '',
+    'Return ONLY the exact transcript text with no quotes or commentary. If there is only silence or background noise, return an empty string.',
+  ].filter(Boolean).join(' ');
+
+  const response = await geminiClient.models.generateContent({
+    model: GEMINI_MODEL,
+    contents: [
+      {
+        inlineData: {
+          data: audioBuffer.toString('base64'),
+          mimeType: cleanMime,
+        },
+      },
+      prompt,
+    ],
+    config: {
+      temperature: 0,
+      maxOutputTokens: 300,
+      thinkingConfig: { thinkingBudget: 0 },
+    },
+  });
+
+  return {
+    text: String(response.text || '').trim(),
+    detectedLanguage: langCode,
+  };
+}

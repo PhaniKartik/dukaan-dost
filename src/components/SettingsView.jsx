@@ -23,8 +23,8 @@ export default function SettingsView({
 
   const voice = voiceFor(speechLang);
   const examples = EXAMPLES[code] || EXAMPLES.en;
-  const wisprReady = Boolean(data?.wispr);
-  const sttReady = (wisprReady && mediaRecSupported) || srSupported;
+  const cloudStt = data?.sttProvider === 'gemini' ? 'Gemini Audio' : null;
+  const sttReady = (Boolean(data?.stt) && mediaRecSupported) || srSupported;
   const aiReady = Boolean(data?.ai);
 
   const handleReset = () => {
@@ -106,8 +106,8 @@ export default function SettingsView({
             <span>{tr('speech_input')}</span>
             <b>
               <span className={sttReady ? 'ok' : 'bad'}>
-                {wisprReady && mediaRecSupported
-                  ? `Wispr Flow (${speechLang})`
+                {cloudStt && mediaRecSupported
+                  ? `${cloudStt} (${speechLang})`
                   : srSupported
                     ? `${tr('available')} (${speechLang})`
                     : tr('unavailable')}

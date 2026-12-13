@@ -47,8 +47,7 @@ Optional settings (copy `.env.example` to `.env`):
 
 | Variable | Purpose |
 |---|---|
-| `WISPR_API_KEY` | Turns on **Wispr Flow** Speech-to-Text (`platform-api.wisprflow.ai`) with live shop dictionary context (`products` + `customers`). Falls back to Web Speech API if unset or offline. |
-| `GEMINI_API_KEY` | Turns on **Google Gemini** NLU (`gemini-2.5-flash`) as primary command understanding, with the offline rule parser as backup. Also accepts `GOOGLE_API_KEY`. |
+| `GEMINI_API_KEY` | Turns on **Gemini Audio STT** (`POST /api/stt`) and **Gemini NLU** (`gemini-2.5-flash`) for messy/compound/self-corrected commands. Also accepts `GOOGLE_API_KEY`. |
 | `PORT` | Host port (default 3000). |
 
 Without Docker: `npm install && npm start` (Node 20+; builds the React frontend and starts the server). For hot-reloading UI development, run `npm run dev:server` and `npm run dev` in separate terminals. Tests: `npm test`.
@@ -70,14 +69,13 @@ server/            Node.js (no framework), one dependency
   parser.js        Offline multilingual rule parser (intent, entity, number, unit)
   lexicon.js       Keyword stems, units and number words for 5 languages
   engine.js        Follow-ups, confirmations, validation, apply, undo
-  ai.js            AI-first NLU via Google Gemini (structured JSON output)
-  wispr.js         Wispr Flow Voice Interface API client (16kHz WAV + shop dictionary)
+  ai.js            Gemini Audio STT + confidence-gated NLU fallback (structured JSON output)
   i18n.js          Spoken replies in 5 languages
   store.js         JSON-file store on a Docker volume (swap for Postgres/Supabase later)
-test/              node:test suite: 49 cases across languages and flows
+test/              node:test suite: 55 cases across languages and flows
 ```
 
-**Confidence-gated hybrid architecture:** When `WISPR_API_KEY` is set, Wispr Flow handles Speech-to-Text seeded with the shop's live catalog and customer names (falling back to Web Speech API if unconfigured/offline). On NLU, clean high-confidence single commands resolve locally in `<5ms` via the offline rule parser (`⚡ Offline`), while compound, self-corrected, or low-confidence utterances escalate automatically to **Google Gemini** (`✨ AI Fallback (Gemini)`), with offline rules still available as backup if Gemini is unreachable.
+**Confidence-gated hybrid architecture:** When `GEMINI_API_KEY` is set, Gemini transcribes Indian-accented/code-mixed mic audio (`Gemini Audio`) and serves as the smart NLU fallback (while browser Web Speech API acts as automatic backup). On NLU, clean high-confidence single commands resolve locally in `<5ms` via the offline rule parser (`⚡ Offline`), while compound, self-corrected, or low-confidence utterances escalate automatically to **Google Gemini** (`✨ AI Fallback (Gemini)`).
 
 ## Third-party dependencies and risks
 

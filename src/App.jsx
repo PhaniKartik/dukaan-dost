@@ -161,7 +161,7 @@ export default function App() {
     setOrb({ mode: 'listening', status: cur.tr('listening') });
     if (settingsRef.current.counterMode) chimeListen();
     const r = await listen(cur.speechLang, {
-      preferWispr: Boolean(dataRef.current.wispr),
+      sttProvider: dataRef.current.stt ? dataRef.current.sttProvider : null,
       continuous,
       silenceMs,
       onLevel: (lvl) => {
@@ -384,7 +384,7 @@ export default function App() {
   const listenCommand = useCallback(async () => {
     const cur = createI18n(langRef.current);
     resetPanels();
-    const canListen = srSupported || (Boolean(dataRef.current.wispr) && mediaRecSupported);
+    const canListen = srSupported || (Boolean(dataRef.current.stt) && mediaRecSupported);
     if (!canListen) {
       setOrb({ mode: 'idle', status: cur.tr('no_sr') });
       showTranscriptEditor('');
