@@ -91,11 +91,24 @@ function resolveBatch(parses, db, lang, corrections = []) {
   let view = null;
   let highlight = null;
 
+  // Carry customer context across items in the same batch (e.g. sell_stock -> credit_give)
+  let activeCust = null;
+  const linkedParses = parses.map((p) => {
+    if (p.customerId || p.customerName) {
+      activeCust = { customerId: p.customerId || null, customerName: p.customerName || null };
+      return p;
+    }
+    if (activeCust && ['credit_give', 'credit_payment', 'credit_check', 'sell_stock'].includes(p.intent)) {
+      return { ...p, ...activeCust };
+    }
+    return p;
+  });
+
   // Track cumulative stock/credit changes across items in the same batch
   const simQty = new Map(db.products.map((p) => [p.id, p.qty]));
   const simBal = new Map(db.customers.map((c) => [c.id, c.balance]));
 
-  for (const p of parses) {
+  for (const p of linkedParses) {
     const r = resolve(p, db, lang);
     if (r.kind === 'error') return r;
     if (r.kind === 'ask') return r;

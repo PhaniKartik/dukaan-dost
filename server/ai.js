@@ -106,6 +106,7 @@ export async function aiParse(text, db) {
       systemInstruction: SYSTEM,
       temperature: 0,
       maxOutputTokens: 1200,
+      thinkingConfig: { thinkingBudget: 0 },
       responseMimeType: 'application/json',
       responseJsonSchema: SCHEMA,
     },
@@ -115,5 +116,15 @@ export async function aiParse(text, db) {
   const actions = Array.isArray(r?.actions) ? r.actions.map((a) => mapAction(a, text, db)) : [];
   const corrections = Array.isArray(r?.corrections) ? r.corrections.filter(Boolean) : [];
   if (!actions.length) return null;
+  // Carry customer across compound actions if Gemini set it on one action and omitted it on a sibling.
+  let activeCust = null;
+  for (const a of actions) {
+    if (a.customerId || a.customerName) {
+      activeCust = { customerId: a.customerId || null, customerName: a.customerName || null };
+    } else if (activeCust && ['credit_give', 'credit_payment', 'credit_check', 'sell_stock'].includes(a.intent)) {
+      a.customerId = activeCust.customerId;
+      a.customerName = activeCust.customerName;
+    }
+  }
   return { actions, corrections, provider: 'gemini' };
 }

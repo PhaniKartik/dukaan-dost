@@ -411,3 +411,21 @@ test('contextual prompts for bare currency/number and clean unknown error messag
   assert.equal(bareNum.choices.length, 3);
   assert.deepEqual(bareNum.choices.map((c) => c.intent), ['add_stock', 'sell_stock', 'credit_give']);
 });
+
+test('filler + repair (", oh sorry 6 biscuit packets") resolves offline and with AI batch', async () => {
+  const local = seed();
+  const r = await handleCommand(
+    { text: 'Divya has bought 5 biscuit packets, oh sorry 6 biscuit packets and owes 200 rupees', lang: 'en' },
+    local
+  );
+  assert.equal(r.kind, 'confirm');
+  assert.equal(r.actions.length, 2);
+  assert.equal(r.actions[0].type, 'stock_sell');
+  assert.equal(r.actions[0].productId, 'biscuit');
+  assert.equal(r.actions[0].qty, 6);
+  assert.equal(r.actions[0].customerName, 'Divya');
+  assert.equal(r.actions[1].type, 'credit_give');
+  assert.equal(r.actions[1].customerName, 'Divya');
+  assert.equal(r.actions[1].amount, 200);
+  assert.ok(r.corrections.some((c) => c.includes('5') && c.includes('6')));
+});

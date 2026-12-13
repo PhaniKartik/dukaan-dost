@@ -326,8 +326,9 @@ function analyse(tokens, rawText, db) {
 }
 
 // ------------------------------------------------------------------ compound & self-corrections
+const FILLER_PREFIX = '(?:(?:oh|um|uh|ah|er|arey|अरे)\\s+)*';
 const REPAIR_WORDS = '(?:wait\\s+no|no\\s+wait|sorry|actually|i\\s+mean|nahi\\s+nahi|nahi|matlab|galat|नहीं|सॉरी|मतलब|కాదు|సారీ)';
-const REPAIR_RE = new RegExp(`[\\s,]*(?:\\b${REPAIR_WORDS}\\b|नहीं|सॉरी|मतलब|కాదు|సారీ)[\\s,]*`, 'iu');
+const REPAIR_RE = new RegExp(`[\\s,]*${FILLER_PREFIX}(?:\\b${REPAIR_WORDS}\\b|नहीं|सॉरी|मतलब|కాదు|సారీ)[\\s,]*`, 'iu');
 const REPAIR_TEST_RE = new RegExp(`(?:\\b${REPAIR_WORDS}\\b|नहीं|सॉरी|मतलब|కాదు|సారీ)`, 'iu');
 const CLAUSE_SPLIT_RE = /\s*(?:,|;|—|\s+(?:and|aur|plus|or|మరియు|ఇంకా|மற்றும்|ಮತ್ತು|और|तथा)\s+)\s*/iu;
 const STOCK_WRITE_INTENTS = new Set(['add_stock', 'sell_stock', 'restock', 'set_stock']);
@@ -416,9 +417,9 @@ function resolveRepairSegment(segmentText, db) {
  */
 export function parseBatchOffline(rawText, db) {
   const hasRepair = REPAIR_TEST_RE.test(rawText);
-  // Keep repair markers glued with spaces so ", wait no," doesn't break into an empty comma clause.
+  // Keep repair markers (including optional fillers like ", oh sorry") glued with spaces so they don't split into separate items.
   const prepared = String(rawText || '').replace(
-    new RegExp(`[,\\s]*(${REPAIR_WORDS})[,\\s]*`, 'giu'),
+    new RegExp(`[,\\s]*${FILLER_PREFIX}(${REPAIR_WORDS})[,\\s]*`, 'giu'),
     ' $1 '
   );
   const rawClauses = prepared.split(CLAUSE_SPLIT_RE).map((s) => s.trim()).filter(Boolean);
