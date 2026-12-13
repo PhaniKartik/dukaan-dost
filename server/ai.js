@@ -78,7 +78,8 @@ Rules:
 1. Self-corrections: If the speaker corrects themselves mid-sentence (e.g. "2kg sugar wait no 3kg", "Ramesh sorry Suresh", "10 packets nahi 20 packets"), output ONLY the final corrected values in actions and briefly summarize each change in corrections (e.g. "2kg -> 3kg").
 2. Compound customer sale on credit: If a customer takes/buys items AND owes money (e.g. "Divya has bought 5 biscuit packets and owes Rs 200", or "Sold 2 oil packets and 5 biscuits, put 150 on Lakshmi's khata"), output BOTH a sell_stock action for each item (with customer_id/new_customer_name set!) AND a credit_give action for the amount owed.
 3. Compound supplier purchase on credit: If the shopkeeper took/bought/received goods FROM a supplier/agency AND owes/needs to pay them money (e.g. "I took 20 rice bags from SR Agencies and I need to pay them 10000", or "Maine 20 rice packets Udhar liye SR Regency se aur unko 10000 dena hai"), output BOTH an add_stock action for each item (with supplier_id/new_supplier_name set!) AND a payable_give action for the amount the shopkeeper owes that supplier. Do NOT put the supplier in customer_id/new_customer_name or credit_give.
-4. Match products, customers, and suppliers to the given ids even when spoken in another language or misheard. Use "" and 0 for anything not said. If the sentence is not a shop command or is a negation/prohibition like "do not add 10 bags of rice", return a single action with intent "unknown".`;
+4. Additive / incremental entries ("another", "more", "add", or bare amount with an existing party): All credit_give and payable_give amounts are ADDED to the existing balance. When a speaker says "Divya another 200", "Divya owes 200", "Divya 200", or "add 200 to Divya", return credit_give (NOT credit_check!). When a speaker says "SR Agencies another 10000", "another 10000 to SR Agencies", or "add 10000 to SR Agencies", return payable_give (only return payable_payment if they explicitly say they *paid*, *settled*, *returned*, or *gave* money back to the supplier).
+5. Match products, customers, and suppliers to the given ids even when spoken in another language or misheard. Use "" and 0 for anything not said. If the sentence is not a shop command or is a negation/prohibition like "do not add 10 bags of rice", return a single action with intent "unknown".`;
 
 function mapAction(r, text, db) {
   const product = db.products.find((p) => p.id === r.product_id);
@@ -103,8 +104,8 @@ function mapAction(r, text, db) {
 
 function buildUserPrompt(text, db) {
   const catalog = db.products.map((p) => `${p.id}: ${[p.name, ...Object.values(p.names || {})].join(' / ')} (unit ${p.unit})`).join('\n');
-  const people = db.customers.map((c) => `${c.id}: ${c.name}`).join('\n');
-  const vendors = (db.suppliers || []).map((s) => `${s.id}: ${s.name}`).join('\n');
+  const people = db.customers.map((c) => `${c.id}: ${c.name} (owes ₹${c.balance})`).join('\n');
+  const vendors = (db.suppliers || []).map((s) => `${s.id}: ${s.name} (you owe ₹${s.balance})`).join('\n');
   return `Products:\n${catalog}\n\nCustomers:\n${people}${vendors ? `\n\nSuppliers:\n${vendors}` : ''}\n\nSentence: ${text}`;
 }
 

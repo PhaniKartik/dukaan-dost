@@ -350,6 +350,8 @@ export function resolve(parse, db, lang) {
       const give = parse.intent === 'credit_give';
       let message = t(lang, give ? 'confirm_credit_give' : 'confirm_credit_pay', { customer: name, amount: money(amount) });
       if (!customer) message += t(lang, 'new_customer', { customer: name });
+      else if (give && customer.balance > 0) message += ` (₹${money(customer.balance)} → ₹${money(customer.balance + amount)})`;
+      else if (!give && customer.balance > 0) message += ` (₹${money(customer.balance)} → ₹${money(Math.max(0, customer.balance - amount))})`;
       return {
         kind: 'confirm', message, risky: !customer || amount >= 5000 || parse.confidence < 0.7,
         highlight: customer?.id, view: 'khata',
@@ -377,6 +379,8 @@ export function resolve(parse, db, lang) {
       const give = parse.intent === 'payable_give';
       let message = t(lang, give ? 'confirm_payable_give' : 'confirm_payable_pay', { supplier: name, amount: money(amount) });
       if (!supplier) message += t(lang, 'new_supplier', { supplier: name });
+      else if (give && supplier.balance > 0) message += ` (₹${money(supplier.balance)} → ₹${money(supplier.balance + amount)})`;
+      else if (!give && supplier.balance > 0) message += ` (₹${money(supplier.balance)} → ₹${money(Math.max(0, supplier.balance - amount))})`;
       return {
         kind: 'confirm', message, risky: !supplier || amount >= 5000 || parse.confidence < 0.7,
         highlight: supplier?.id, view: 'khata',

@@ -67,6 +67,7 @@ const TOOK_WORDS = new Set([
 ].map(normWord));
 const BOUGHT_STEMS = ['bought', 'purchas', 'kharid', 'konna', 'vaangin'].map(normWord);
 const CREDIT_MISHEAR = new Set(['ohms', 'ohm', 'olds', 'owed', 'own', 'owns', 'os', 'oz']);
+const ADDITIVE_WORDS = new Set(['another', 'more', 'extra', 'additional', 'plus', 'aur', 'और', 'ఇంకా', 'మరింత', 'மேலும்', 'ಇನ್ನೂ'].map(normWord));
 
 const isNumeric = (t) => /^\d+(\.\d+)?$/.test(t);
 
@@ -311,6 +312,7 @@ function analyse(tokens, rawText, db) {
   const hasFirstPerson = tokens.some((t, i) => FIRST_PERSON.has(t) && tokens[i + 1] !== 'said' && tokens[i + 1] !== 'told');
   const hasTook = tokens.some((t) => TOOK_WORDS.has(t));
   const hasBought = tokenHas(tokens, BOUGHT_STEMS);
+  const hasAdditive = tokens.some((t) => ADDITIVE_WORDS.has(t));
   const hasPayablePhrase = phraseHas(text, PAYABLE_PHRASES);
   const hasFromCue = tokens.includes('from') || tokens.includes('se') || tokens.includes('से');
   const supplierFromCue = !supplier && (hasFromCue || hasPayablePhrase)
@@ -327,12 +329,12 @@ function analyse(tokens, rawText, db) {
   }
 
   // ---------- Supplier payables (shopkeeper owes / pays a supplier) ----------
-  if ((hasPayablePhrase || (supplier && (f.pay || f.due || f.check || f.gave || numbers.length > 0)) || (hasFirstPerson && f.pay && !customer && !product))
+  if ((hasPayablePhrase || (supplier && (f.pay || f.due || f.check || f.gave || f.add || hasAdditive || numbers.length > 0)) || (hasFirstPerson && f.pay && !customer && !product))
     && !(product && (f.add || f.sell) && !hasPayablePhrase)) {
     if (supplier) out.supplierId = supplier.id;
     else if (supplierFromCue) out.supplierName = supplierFromCue;
     else if (!hasPayablePhrase && restUnknown.length) out.supplierName = pretty(restUnknown.slice(0, 2).map(stripSuffix).join(' '));
-    if (hasPayablePhrase && quantity) {
+    if ((hasPayablePhrase || (supplier && (hasAdditive || f.add || f.due) && !f.pay)) && quantity) {
       out.intent = 'payable_give';
       out.amount = quantity;
       return out;
@@ -351,6 +353,12 @@ function analyse(tokens, rawText, db) {
       out.intent = 'payable_check';
       return out;
     }
+    if (supplier && quantity) {
+      out.intent = 'payable_give';
+      out.amount = quantity;
+      out.confidence = 0.65;
+      return out;
+    }
     if (hasPayablePhrase && !quantity) {
       out.intent = 'payable_give';
       return out;
@@ -360,7 +368,7 @@ function analyse(tokens, rawText, db) {
   // ---------- Credit ledger (khata) ----------
   const hasCurrency = tokens.some((t) => CURRENCY.some((c) => t === c || (c.length > 1 && t.startsWith(c))));
   const hasCreditMishear = hasCurrency && tokens.some((t) => CREDIT_MISHEAR.has(t));
-  const creditish = f.credit || f.pay || f.due || (hasCurrency && !product && !f.add && !f.sell && !f.order && !f.set) || (customer && (f.gave || numbers.length > 0) && !product);
+  const creditish = f.credit || f.pay || f.due || ((hasCurrency || hasAdditive) && !product && (!f.add || customer) && !f.sell && !f.order && !f.set) || (customer && (f.gave || f.add || hasAdditive || numbers.length > 0) && !product);
   if (creditish && !(product && (f.add || f.sell) && !f.credit && !f.pay)) {
     const amount = quantity;
     const cust = customer || null;
@@ -369,7 +377,7 @@ function analyse(tokens, rawText, db) {
     out.customerName = newName;
     out.amount = amount;
     if (f.pay || (f.gave && !f.credit && cust)) out.intent = 'credit_payment';
-    else if ((f.credit || ((f.due || hasCreditMishear) && !f.check) || (hasCurrency && (cust || newName) && !f.check)) && amount) out.intent = 'credit_give';
+    else if ((f.credit || ((f.due || hasCreditMishear || hasAdditive || f.add) && !f.check) || (hasCurrency && (cust || newName) && !f.check)) && amount) out.intent = 'credit_give';
     else if (hasCurrency && !f.check && amount) { out.intent = 'unknown'; out.confidence = 0.5; return out; } // ask: credit or payment?
     else if (f.due || f.check || f.credit) out.intent = 'credit_check';
     else if (cust && amount) { out.intent = 'credit_give'; out.confidence = 0.6; }

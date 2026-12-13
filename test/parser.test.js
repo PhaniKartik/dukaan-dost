@@ -514,3 +514,31 @@ test('supplier purchase + payable compounds in English and Hinglish, applies, pa
   assert.equal(r2.actions[1].supplierName, 'Sr Regency');
   assert.equal(r2.actions[1].amount, 10000);
 });
+
+test('additive "another" / "more" commands sum existing customer and supplier balances', async () => {
+  const local = seed();
+  local.customers.push({ id: 'divya', name: 'Divya', balance: 200, aliases: ['divya'] });
+  local.suppliers.push({ id: 'sr-agencies', name: 'SR Agencies', balance: 10000, aliases: ['sr agencies'] });
+
+  const c = await handleCommand({ text: 'Divya owes another 200 rupees', lang: 'en' }, local);
+  assert.equal(c.kind, 'confirm');
+  assert.equal(c.action.type, 'credit_give');
+  assert.equal(c.action.customerId, 'divya');
+  assert.equal(c.action.amount, 200);
+  assert.match(c.message, /200\s*→\s*₹400/);
+  applyAction(c.action, 'en', local);
+  assert.equal(local.customers.find((x) => x.id === 'divya').balance, 400);
+
+  const s = await handleCommand({ text: 'another 10000 to SR Agencies', lang: 'en' }, local);
+  assert.equal(s.kind, 'confirm');
+  assert.equal(s.action.type, 'payable_give');
+  assert.equal(s.action.supplierId, 'sr-agencies');
+  assert.equal(s.action.amount, 10000);
+  assert.match(s.message, /10,000\s*→\s*₹20,000/);
+  applyAction(s.action, 'en', local);
+  assert.equal(local.suppliers.find((x) => x.id === 'sr-agencies').balance, 20000);
+
+  const bareAnother = await handleCommand({ text: 'another 200 rupees', lang: 'en' }, local);
+  assert.equal(bareAnother.kind, 'ask');
+  assert.equal(bareAnother.context.ask, 'customer');
+});
