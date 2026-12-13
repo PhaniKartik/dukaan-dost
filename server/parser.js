@@ -264,6 +264,12 @@ function analyse(tokens, rawText, db) {
     return out;
   }
 
+  // Explicit prohibition ("do not add 10 bags of rice", "don't sell...") must never trigger a write or follow-up.
+  if (/^(do\s+not|don\s*'?\s*t)\b/i.test(String(rawText || '').trim())) {
+    out.confidence = 0.2;
+    return out;
+  }
+
   // Words that are not keywords/numbers/known names: candidate new product or customer name.
   const known = new Set();
   for (const e of [product, customer].filter(Boolean)) {
@@ -275,7 +281,6 @@ function analyse(tokens, rawText, db) {
 
   // ---------- Credit ledger (khata) ----------
   const hasCurrency = tokens.some((t) => CURRENCY.some((c) => t === c || (c.length > 1 && t.startsWith(c))));
-  const hasCreditMishear = hasCurrency && tokens.some((t) => CREDIT_MISHEAR.has(t));
   const creditish = f.credit || f.pay || f.due || (hasCurrency && !product && !f.add && !f.sell && !f.order && !f.set) || (customer && (f.gave || numbers.length > 0) && !product);
   if (creditish && !(product && (f.add || f.sell) && !f.credit && !f.pay)) {
     const amount = quantity;
@@ -285,8 +290,7 @@ function analyse(tokens, rawText, db) {
     out.customerName = newName;
     out.amount = amount;
     if (f.pay || (f.gave && !f.credit && cust)) out.intent = 'credit_payment';
-    else if ((f.credit || ((f.due || hasCreditMishear) && !f.check) || (hasCurrency && (cust || newName) && !f.check)) && amount) out.intent = 'credit_give';
-    else if (hasCurrency && !f.check && amount) { out.intent = 'unknown'; out.confidence = 0.5; return out; } // ask: credit or payment?
+    else if ((f.credit || (f.due && !f.check) || (hasCurrency && !f.check)) && amount) out.intent = 'credit_give';
     else if (f.due || f.check || f.credit) out.intent = 'credit_check';
     else if (cust && amount) { out.intent = 'credit_give'; out.confidence = 0.6; }
     if (out.intent !== 'unknown') return out;
@@ -333,7 +337,10 @@ const CLAUSE_SPLIT_RE = /\s*(?:,|;|—|\s+(?:and|aur|plus|or|మరియు|ఇ
 const STOCK_WRITE_INTENTS = new Set(['add_stock', 'sell_stock', 'restock', 'set_stock']);
 
 export function hasCompoundOrRepairCue(rawText) {
-  const s = String(rawText || '');
+  let s = String(rawText || '').trim();
+  // A leading spoken filler is not a compound utterance or repair.  Remove it
+  // (including an immediately following comma) before checking clause cues.
+  s = s.replace(/^(?:(?:um+|uh+|hmm|oh)[\s,.-]+)+/iu, '').trim();
   return REPAIR_TEST_RE.test(s) || CLAUSE_SPLIT_RE.test(s);
 }
 
@@ -451,8 +458,7 @@ export function parseBatchOffline(rawText, db) {
   for (const a of actions) {
     if (a.customerId || a.customerName) {
       activeCustomer = { customerId: a.customerId || null, customerName: a.customerName || null };
-    } else if (activeCustomer && (CREDIT_INTENTS.has(a.intent) || a.intent === 'sell_stock' || a.amount != null)) {
-      if (a.intent === 'unknown' && a.amount != null) a.intent = 'credit_give';
+    } else if (activeCustomer && (CREDIT_INTENTS.has(a.intent) || a.intent === 'sell_stock')) {
       a.customerId = activeCustomer.customerId;
       a.customerName = activeCustomer.customerName;
     }
