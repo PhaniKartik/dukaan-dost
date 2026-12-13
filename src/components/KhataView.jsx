@@ -1,10 +1,16 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { fmt, money } from '../utils.js';
 
 export default function KhataView({ customers, transactions = [], products = [], i18n, flashId, onOpenForm }) {
   const { tr, pname, unitL } = i18n;
+  const [showSettled, setShowSettled] = useState(false);
+
   const sorted = [...customers].sort((a, b) => b.balance - a.balance);
   const owing = sorted.filter((c) => c.balance > 0);
+  const settledCount = sorted.length - owing.length;
+  const visible = showSettled
+    ? sorted
+    : sorted.filter((c) => c.balance > 0 || c.id === flashId);
   const totalDue = owing.reduce((s, c) => s + c.balance, 0);
 
   useEffect(() => {
@@ -14,18 +20,44 @@ export default function KhataView({ customers, transactions = [], products = [],
   }, [flashId]);
 
   const itemsForCustomer = (c) => {
+    if (c.balance <= 0) return [];
     const cName = c.name.toLowerCase();
-    return transactions
-      .filter(
-        (t) =>
-          t.type === 'stock_sell' &&
-          (t.customerId === c.id || (!t.customerId && t.customerName?.toLowerCase() === cName))
-      )
-      .slice(0, 3)
-      .map((t) => {
-        const p = products.find((x) => x.id === t.productId);
-        return `${fmt(t.qty)} ${unitL(p?.unit || 'piece')} ${p ? pname(p) : t.productId}`;
-      });
+    const matchesCustomer = (t) =>
+      t.customerId === c.id || (!t.customerId && t.customerName?.toLowerCase() === cName);
+
+    const items = [];
+    let cycleStartBatch = null;
+    let reachedCycleStart = false;
+
+    // transactions are newest-first: stop at last settlement (after === 0) or start of current credit cycle (before === 0).
+    for (const t of transactions) {
+      if (!matchesCustomer(t)) continue;
+      if (t.type === 'credit_pay' && t.after === 0) break;
+
+      if (reachedCycleStart) {
+        if (t.type === 'stock_sell' && cycleStartBatch && t.batchId === cycleStartBatch) {
+          items.push(t);
+          continue;
+        }
+        break;
+      }
+
+      if (t.type === 'credit_give' && t.before === 0) {
+        reachedCycleStart = true;
+        cycleStartBatch = t.batchId || null;
+        if (!cycleStartBatch) break;
+        continue;
+      }
+
+      if (t.type === 'stock_sell') {
+        items.push(t);
+      }
+    }
+
+    return items.slice(0, 3).map((t) => {
+      const p = products.find((x) => x.id === t.productId);
+      return `${fmt(t.qty)} ${unitL(p?.unit || 'piece')} ${p ? pname(p) : t.productId}`;
+    });
   };
 
   return (
@@ -55,8 +87,8 @@ export default function KhataView({ customers, transactions = [], products = [],
       <p className="hint">{tr('khata_hint')}</p>
 
       <ul className="list">
-        {sorted.length > 0 ? (
-          sorted.map((c) => {
+        {visible.length > 0 ? (
+          visible.map((c) => {
             const remind = `https://wa.me/?text=${encodeURIComponent(
               tr('remind_msg', { name: c.name, amount: money(c.balance) })
             )}`;
@@ -106,6 +138,18 @@ export default function KhataView({ customers, transactions = [], products = [],
           <li className="empty">{tr('nothing_yet')}</li>
         )}
       </ul>
+
+      {settledCount > 0 && (
+        <div className="row-btns center" style={{ marginTop: 12 }}>
+          <button
+            type="button"
+            className="link"
+            onClick={() => setShowSettled((v) => !v)}
+          >
+            {showSettled ? tr('hide_settled') : tr('show_settled', { count: settledCount })}
+          </button>
+        </div>
+      )}
     </section>
   );
 }
