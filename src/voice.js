@@ -83,7 +83,7 @@ async function blobToWav16kMono(blob) {
   }
 }
 
-function listenWithWispr(speechLang, { onInterim, onLevel, onProcessing, silenceMs = 1800 } = {}) {
+function listenWithWispr(speechLang, { onInterim, onLevel, onProcessing, silenceMs = 2600 } = {}) {
   return new Promise(async (resolve) => {
     aborted = false;
     let stream;
@@ -166,7 +166,7 @@ function listenWithWispr(speechLang, { onInterim, onLevel, onProcessing, silence
       if (onLevel) onLevel(lvl);
 
       const now = performance.now();
-      if (lvl > 0.06) {
+      if (lvl > 0.09) {
         speechFrames++;
         if (speechFrames >= 2) {
           spoke = true;
@@ -227,7 +227,7 @@ function listenWithWispr(speechLang, { onInterim, onLevel, onProcessing, silence
   });
 }
 
-function listenWithWebSpeech(speechLang, { onInterim, continuous = true, silenceMs = 1800 } = {}) {
+function listenWithWebSpeech(speechLang, { onInterim, continuous = true, silenceMs = 2600 } = {}) {
   return new Promise((resolve) => {
     if (!SR) return resolve({ error: 'unsupported' });
     stopListening();
@@ -357,7 +357,7 @@ export async function listen(speechLang, opts = {}) {
     const r = await listenWithWispr(speechLang, {
       ...rest,
       onLevel,
-      silenceMs: rest.continuous === false ? 900 : rest.silenceMs || 1800,
+      silenceMs: rest.continuous === false ? 900 : rest.silenceMs || 2600,
     });
     if (r.error !== 'wispr-stt-failed') return r;
   }

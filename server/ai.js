@@ -1,6 +1,5 @@
-// Confidence-gated AI fallback NLU engine using Google Gemini when GEMINI_API_KEY
-// (or GOOGLE_API_KEY) is configured. Simple high-confidence commands run locally
-// via parser.js; low-confidence, compound, or self-corrected speech escalates here.
+// Primary AI NLU engine using Google Gemini when GEMINI_API_KEY (or GOOGLE_API_KEY)
+// is configured. The offline rule parser (parser.js) acts as the instant backup.
 import { GoogleGenAI } from '@google/genai';
 
 try { process.loadEnvFile?.(); } catch { /* .env is optional */ }
@@ -33,7 +32,6 @@ const UNITS = ['', 'bag', 'kg', 'litre', 'packet', 'box', 'piece'];
 
 const ACTION_SCHEMA = {
   type: 'object',
-  additionalProperties: false,
   required: ['intent', 'product_id', 'new_product_name', 'quantity', 'unit', 'customer_id', 'new_customer_name', 'amount'],
   properties: {
     intent: { type: 'string', enum: INTENTS },
@@ -49,7 +47,6 @@ const ACTION_SCHEMA = {
 
 const SCHEMA = {
   type: 'object',
-  additionalProperties: false,
   required: ['actions', 'corrections'],
   properties: {
     actions: {
@@ -66,12 +63,12 @@ const SCHEMA = {
 };
 
 const SYSTEM = `You convert one spoken utterance from an Indian shopkeeper into structured inventory or credit-ledger (khata/udhaar) actions.
-Speech may be Hindi, Telugu, Tamil, Kannada or English, mixed freely, in native script or romanised, and may contain speech-recognition errors (like "ohms" for "owes", "find" for "five", "detect" for "deduct"), filler words, compound multi-item requests, or mid-sentence self-corrections.
+Speech may be Hindi, Telugu, Tamil, Kannada or English, mixed freely, in native script or romanised, and may contain speech-recognition errors (like "ohms"/"os"/"o's" for "owes", "boat"/"but" for "bought", "eat" for "eight", "find" for "five", "detect" for "deduct", "at" for "add"), filler words, compound multi-item requests, or mid-sentence self-corrections.
 Intents: add_stock (shopkeeper restocked/received goods), sell_stock (customer bought/took goods or shopkeeper sold goods), check_stock (how much is left), set_stock (stock is exactly N), restock (add to order list), low_stock (what is running out), credit_give (customer took goods/money on credit or owes money), credit_payment (customer paid back), credit_check (how much a customer or everyone owes), undo (revert/delete the last entry), unknown.
 Rules:
 1. Self-corrections: If the speaker corrects themselves mid-sentence (e.g. "2kg sugar wait no 3kg", "Ramesh sorry Suresh", "10 packets nahi 20 packets"), output ONLY the final corrected values in actions and briefly summarize each change in corrections (e.g. "2kg -> 3kg").
 2. Compound utterances & who-took-what mapping: If a customer takes/buys items AND owes money (e.g. "Divya has bought 5 biscuit packets and owes Rs 200", or "Sold 2 oil packets and 5 biscuits, put 150 on Lakshmi's khata"), output BOTH a sell_stock action for each item (with customer_id/new_customer_name set!) AND a credit_give action for the amount owed.
-3. Match products and customers to the given ids even when spoken in another language or misheard. Use "" and 0 for anything not said. If the sentence is not a shop command, return a single action with intent "unknown".`;
+3. Match products and customers to the given ids even when spoken in another language or misheard. Use "" and 0 for anything not said. If the sentence is not a shop command or is a negation/prohibition like "do not add 10 bags of rice", return a single action with intent "unknown".`;
 
 function mapAction(r, text, db) {
   const product = db.products.find((p) => p.id === r.product_id);

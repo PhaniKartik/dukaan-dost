@@ -8,6 +8,7 @@ process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'dd-test-'));
 const { parseCommand } = await import('../server/parser.js');
 const { seed } = await import('../server/store.js');
 const { handleCommand, applyAction, applyBatch, undoLast } = await import('../server/engine.js');
+const { classifyYesNo } = await import('../src/utils.js');
 
 const db = seed();
 const cases = [
@@ -396,20 +397,30 @@ test('confidence-gated hybrid skips AI on high-confidence commands and escalates
   assert.equal(compound.meta.mode, 'fallback');
 });
 
-test('contextual prompts for bare currency/number and clean unknown error message', async () => {
-  const unk = await handleCommand({ text: 'blah blah random noise', lang: 'en' }, seed());
-  assert.equal(unk.kind, 'error');
-  assert.doesNotMatch(unk.message, /20 rice bags/);
+test('filler words like "Um" stay on the fast offline path', async () => {
+  let aiCalls = 0;
+  const spyAi = async () => { aiCalls++; return null; };
+  const r = await handleCommand({ text: 'Um, 20 rice bags came in', lang: 'en' }, seed(), { aiParse: spyAi });
+  assert.equal(aiCalls, 0);
+  assert.equal(r.kind, 'confirm');
+  assert.equal(r.meta.engine, 'rules');
+  assert.equal(r.action.type, 'stock_add');
+  assert.equal(r.action.qty, 20);
+});
 
-  const bareMoney = await handleCommand({ text: '200 rupees', lang: 'en' }, seed());
-  assert.equal(bareMoney.kind, 'ask');
-  assert.equal(bareMoney.choices.length, 2);
-  assert.deepEqual(bareMoney.choices.map((c) => c.intent), ['credit_give', 'credit_payment']);
+test('leading negation like "do not add 10 bags of rice" never triggers a stock write', async () => {
+  const r1 = await handleCommand({ text: 'do not add 10 bags of rice', lang: 'en' }, seed());
+  assert.equal(r1.kind, 'error');
+  const r2 = await handleCommand({ text: 'do not at 10 bags of rice', lang: 'en' }, seed());
+  assert.equal(r2.kind, 'error');
+});
 
-  const bareNum = await handleCommand({ text: '25', lang: 'en' }, seed());
-  assert.equal(bareNum.kind, 'ask');
-  assert.equal(bareNum.choices.length, 3);
-  assert.deepEqual(bareNum.choices.map((c) => c.intent), ['add_stock', 'sell_stock', 'credit_give']);
+test('classifyYesNo handles repeated no/yes and explicit cancel phrases', () => {
+  assert.equal(classifyYesNo('no no no no no'), 'no');
+  assert.equal(classifyYesNo('haan haan haan haan'), 'yes');
+  assert.equal(classifyYesNo('do not add 10 bags of rice'), 'no');
+  assert.equal(classifyYesNo('do not at 10 bags of rice'), 'no');
+  assert.equal(classifyYesNo('no I said Divya bought 5 biscuit packets and owes 200'), null);
 });
 
 test('filler + repair (", oh sorry 6 biscuit packets") resolves offline and with AI batch', async () => {

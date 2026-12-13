@@ -27,11 +27,19 @@ export function createI18n(langCode) {
 }
 
 export function classifyYesNo(text) {
-  const toks = text
+  const raw = String(text || '').trim();
+  const toks = raw
     .toLowerCase()
     .replace(/[^\p{L}\p{M}\s]/gu, ' ')
     .split(/\s+/)
     .filter(Boolean);
+  if (!toks.length) return null;
+  const uniq = [...new Set(toks)];
+  // Repeated yes/no ("no no no no no", "haan haan haan haan")
+  if (uniq.every((t) => NO.includes(t))) return 'no';
+  if (uniq.every((t) => YES.includes(t))) return 'yes';
+  // Explicit cancel phrases ("do not add 10 bags of rice", "don't save", "cancel it")
+  if (/^(do not|don't|dont|cancel|stop|mat)\b/i.test(raw) && toks.length <= 7) return 'no';
   // Long utterances (e.g. "no I said Divya bought 5 biscuit packets...") are corrections, not bare yes/no.
   if (toks.length > 3) return null;
   const no = toks.some((t) => NO.includes(t));

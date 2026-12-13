@@ -134,7 +134,7 @@ export const STOPWORDS = new Set([
   'இன்று', 'உள்ளது', 'நான்', 'ಇವತ್ತು', 'ಇದೆ', 'ನಾನು',
   // verbs and fillers that surround a customer name in khata sentences
   'took', 'take', 'taken', 'give', 'gave', 'given', 'lent', 'borrow', 'borrowed', 'back', 'at', 'with', 'by', 'him', 'her', 'them',
-  'had', 'said', 'told', 'she', 'he', 'me', 'you', 'will', 'would', 'should', 'could', 'didn', 'didnt', 'did',
+  'had', 'said', 'told', 'she', 'he', 'me', 'you', 'will', 'would', 'should', 'could', 'didn', 'didnt', 'did', 'um', 'umm', 'uh', 'uhh', 'hmm', 'oh',
   'kiye', 'kiya', 'kijiye', 'likho', 'likh', 'likhna', 'likhiye', 'likhdo', 'daalo', 'daal', 'dalo', 'jodo', 'note', 'write', 'put', 'entry',
   'teeskunnadu', 'teeskundi', 'teesukunnadu', 'teesukundi', 'tisukunnadu', 'tisukundi', 'teeskunnaru', 'ichanu', 'ichchanu', 'ichadu', 'ichindi', 'raayi', 'rayi', 'raasko',
   'किए', 'किये', 'किया', 'कीजिए', 'लिखो', 'लिखिए', 'लिख', 'डालो', 'जोडो', 'एंट्री',

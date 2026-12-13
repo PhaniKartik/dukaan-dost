@@ -156,7 +156,7 @@ export default function App() {
     []
   );
 
-  const doListen = useCallback(async ({ continuous = true, silenceMs = 1800 } = {}) => {
+  const doListen = useCallback(async ({ continuous = true, silenceMs = 2600 } = {}) => {
     const cur = createI18n(langRef.current);
     setOrb({ mode: 'listening', status: cur.tr('listening') });
     if (settingsRef.current.counterMode) chimeListen();
