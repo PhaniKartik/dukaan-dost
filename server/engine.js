@@ -340,6 +340,19 @@ export function resolve(parse, db, lang) {
           { intent: 'sell_stock', label: { en: 'Sold', hi: 'बिके', te: 'అమ్మాను', ta: 'விற்றேன்', kn: 'ಮಾರಿದೆ' } },
         ]);
       }
+      if (parse.amount != null && !customer && !parse.customerName) {
+        return ask(t(lang, 'ask_credit_intent', { amount: money(parse.amount) }), { ...base, ask: 'intent' }, [
+          { intent: 'credit_give', label: { en: 'Give Credit', hi: 'उधार दिया', te: 'అప్పు ఇచ్చాను', ta: 'கடன் கொடுத்தேன்', kn: 'ಸಾಲ ಕೊಟ್ಟೆ' } },
+          { intent: 'credit_payment', label: { en: 'Payment Received', hi: 'पैसे मिले', te: 'డబ్బు వచ్చింది', ta: 'பணம் வந்தது', kn: 'ಹಣ ಬಂತು' } },
+        ]);
+      }
+      if (qty != null && !product && !customer && !parse.customerName) {
+        return ask(t(lang, 'ask_number_intent', { qty: fmt(qty) }), { ...base, ask: 'intent' }, [
+          { intent: 'add_stock', label: { en: 'Came in', hi: 'आए', te: 'వచ్చాయి', ta: 'வந்தது', kn: 'ಬಂತು' } },
+          { intent: 'sell_stock', label: { en: 'Sold', hi: 'बिके', te: 'అమ్మాను', ta: 'விற்றேன்', kn: 'ಮಾರಿದೆ' } },
+          { intent: 'credit_give', label: { en: 'Credit (₹)', hi: 'उधार (₹)', te: 'అప్పు (₹)', ta: 'கடன் (₹)', kn: 'ಸಾಲ (₹)' } },
+        ]);
+      }
       return err(t(lang, 'not_understood'));
     }
   }
